@@ -1,16 +1,24 @@
 // Topping Speed: touch input.
-// Floating joystick (left 40% of the screen), camera drag (the rest), multi-touch
-// tracking by touch ID, three-finger tap detection and a tap helper for HTML buttons.
-// Phase 1 adds the gameplay button cluster, layout presets and the left-handed option.
+// Floating joystick, camera drag, the gameplay button cluster (Standard and Wide
+// layouts, left-handed mirroring), multi-touch tracking by touch ID, three-finger
+// tap detection and a tap helper for HTML buttons.
+//
+// Every finger is claimed when it lands: a button first, then the joystick zone
+// (left 40%, or right 40% left-handed), then camera drag. Only buttons act, so a
+// camera drag can never press Jump.
 
 import { CONFIG } from '../config.js';
+import { settings, onSettingsChange } from '../settings.js';
+import { platform } from '../platform.js';
+import { pressAction, releaseAction } from './actions.js';
 
 const T = CONFIG.TOUCH;
 const G = CONFIG.GESTURE;
+const B = CONFIG.BUTTONS;
 
-export const OWNER = Object.freeze({ NONE: 'none', JOYSTICK: 'joystick', CAMERA: 'camera' });
+export const OWNER = Object.freeze({ NONE: 'none', JOYSTICK: 'joystick', CAMERA: 'camera', BUTTON: 'button' });
 
-// Live input, read by the game every fixed step. Never reallocated.
+// Live input, read by the game. Never reallocated.
 export const input = {
   move: {
     x: 0,            // -1 (left) .. 1 (right), after dead zone and full-speed remap
@@ -30,10 +38,32 @@ export const input = {
   touchCount: 0,     // fingers currently tracked on the game surface
 };
 
-// One record per finger, pooled so nothing is allocated while playing.
+// ---------- Buttons ----------
+
+// Gameplay buttons. Labels are what players see.
+const BUTTON_DEFS = [
+  { id: 'jump', label: 'JUMP', group: 'cluster' },
+  { id: 'throw', label: 'THROW', group: 'cluster' },
+  { id: 'dash', label: 'DASH', group: 'cluster' },
+  { id: 'slide', label: 'SLIDE', group: 'cluster' },
+  { id: 'tool1', label: '', group: 'cluster' },
+  { id: 'tool2', label: '', group: 'cluster' },
+  { id: 'interact', label: 'HIDE', group: 'cluster', hidden: true }, // only near hide spots (Phase 5)
+  { id: 'pause', label: '', group: 'top' },
+  { id: 'emote', label: '', group: 'top', hidden: true },          // online only (Phase 10)
+];
+
+const buttons = {};
+const buttonList = [];
+let buttonsEl = null;
+let buttonsVisible = false;
+let activePreset = 'standard';
+
+// ---------- Finger records (pooled) ----------
+
 const records = [];
 for (let i = 0; i < T.maxTouches; i++) {
-  records.push({ inUse: false, id: -1, owner: OWNER.NONE, startX: 0, startY: 0, x: 0, y: 0, startTime: 0, marker: null });
+  records.push({ inUse: false, id: -1, owner: OWNER.NONE, button: null, startX: 0, startY: 0, x: 0, y: 0, startTime: 0, marker: null });
 }
 
 let layer = null;
@@ -62,6 +92,24 @@ export function initTouch(touchLayer, uiLayer) {
   knobEl = joyEl.querySelector('.joy-knob');
   markersEl = uiLayer.querySelector('#touch-markers');
 
+  buttonsEl = document.createElement('div');
+  buttonsEl.id = 'buttons';
+  buttonsEl.className = 'hidden';
+  uiLayer.insertBefore(buttonsEl, joyEl);
+  for (const def of BUTTON_DEFS) {
+    const el = document.createElement('div');
+    el.className = 'touch-btn btn-' + def.id;
+    const label = document.createElement('span');
+    label.className = 'label';
+    label.textContent = def.label;
+    el.appendChild(label);
+    buttonsEl.appendChild(el);
+    const b = { id: def.id, def, el, label, cx: 0, cy: 0, r: 0, shown: !def.hidden, touchId: -1, flags: {} };
+    el.classList.toggle('hidden', !b.shown);
+    buttons[def.id] = b;
+    buttonList.push(b);
+  }
+
   for (let i = 0; i < records.length; i++) {
     const m = document.createElement('div');
     m.className = 'touch-marker hidden';
@@ -83,14 +131,20 @@ export function initTouch(touchLayer, uiLayer) {
   window.addEventListener('touchcancel', tapCancel, watch);
 
   window.addEventListener('blur', resetTouch);
+
+  onSettingsChange((key) => {
+    if (key === 'leftHanded') resetTouch();
+    if (key === 'leftHanded' || key === 'layoutPreset' || key === 'buttonSize' || key === 'buttonOpacity') layoutButtons();
+  });
 }
 
-// Called when the UI scale changes.
+// Called when the UI scale or window size changes.
 export function setTouchScale(s) {
   scale = s;
   radiusPx = T.joystickRadius * s;
   joyEl.style.setProperty('--joy-r', radiusPx + 'px');
   joyEl.style.setProperty('--knob-r', T.knobRadius * s + 'px');
+  layoutButtons();
 }
 
 // Game input on or off (off while paused or on a menu). Releases everything held.
@@ -98,6 +152,97 @@ export function setTouchEnabled(on) {
   enabled = on;
   if (!on) resetTouch();
 }
+
+// Shows or hides the whole button cluster.
+export function setButtonsVisible(on) {
+  buttonsVisible = on;
+  if (buttonsEl) buttonsEl.classList.toggle('hidden', !on);
+}
+
+// Shows or hides one button (context buttons, tool slots).
+export function setButtonShown(id, on) {
+  const b = buttons[id];
+  if (!b || b.shown === on) return;
+  b.shown = on;
+  b.el.classList.toggle('hidden', !on);
+  if (!on && b.touchId !== -1) {
+    const r = findRecord(b.touchId);
+    if (r) release(r);
+  }
+}
+
+// Adds or removes a CSS state on a button: 'ring' (roll needed), 'cooldown', 'empty'.
+export function setButtonFlag(id, flag, on) {
+  const b = buttons[id];
+  if (!b || !!b.flags[flag] === on) return;
+  b.flags[flag] = on;
+  b.el.classList.toggle(flag, on);
+}
+
+export function setButtonLabel(id, text) {
+  const b = buttons[id];
+  if (b && b.label.textContent !== text) b.label.textContent = text;
+}
+
+// 'standard' or 'wide': the preset in use after resolving 'auto'.
+export function getActivePreset() {
+  return activePreset;
+}
+
+function resolvePreset() {
+  const p = settings.layoutPreset;
+  if (p === 'standard' || p === 'wide') return p;
+  return platform.shortSide >= B.widePresetMinShortSide ? 'wide' : 'standard';
+}
+
+export function layoutButtons() {
+  if (!buttonsEl) return;
+  activePreset = resolvePreset();
+  const preset = B.presets[activePreset];
+  const left = settings.leftHanded;
+  const w = platform.width || window.innerWidth;
+  const h = platform.height || window.innerHeight;
+  const safe = platform.safe;
+  const s = scale * settings.buttonSize;
+
+  document.body.classList.toggle('left-handed', left);
+  buttonsEl.style.setProperty('--btn-opacity', String(settings.buttonOpacity));
+
+  for (let i = 0; i < buttonList.length; i++) {
+    const b = buttonList[i];
+    const top = b.def.group === 'top';
+    const p = top ? B.top[b.id] : preset[b.id];
+    const fromSide = p.x * s;
+    b.cx = left ? safe.left + fromSide : w - safe.right - fromSide;
+    b.cy = top ? safe.top + p.y * s : h - safe.bottom - p.y * s;
+    b.r = (p.size * s) / 2;
+    const d = b.r * 2;
+    b.el.style.width = d + 'px';
+    b.el.style.height = d + 'px';
+    b.el.style.fontSize = Math.round(d * 0.2) + 'px';
+    b.el.style.transform = 'translate3d(' + (b.cx - b.r) + 'px,' + (b.cy - b.r) + 'px,0)';
+  }
+}
+
+function hitButton(x, y) {
+  if (!buttonsVisible) return null;
+  let best = null;
+  let bestD = Infinity;
+  for (let i = 0; i < buttonList.length; i++) {
+    const b = buttonList[i];
+    if (!b.shown || b.touchId !== -1) continue;
+    const dx = x - b.cx;
+    const dy = y - b.cy;
+    const d = Math.sqrt(dx * dx + dy * dy);
+    if (d <= b.r * B.hitScale && d < bestD) {
+      best = b;
+      bestD = d;
+    }
+  }
+  return best;
+}
+
+// ---------- Misc public API ----------
 
 export function setShowTouchMarkers(on) {
   showMarkers = on;
@@ -157,9 +302,13 @@ function allocRecord(id) {
   return null;
 }
 
+function inJoystickZone(x) {
+  const w = window.innerWidth;
+  return settings.leftHanded ? x > w * (1 - T.joystickZone) : x < w * T.joystickZone;
+}
+
 function onStart(e) {
   if (e.cancelable) e.preventDefault();
-  const zoneX = window.innerWidth * T.joystickZone;
   const now = performance.now();
   const list = e.changedTouches;
   for (let i = 0; i < list.length; i++) {
@@ -171,9 +320,16 @@ function onStart(e) {
     r.startY = r.y = t.clientY;
     r.startTime = now;
     r.owner = OWNER.NONE;
-    // Phase 1: the button cluster is hit-tested here, before the joystick and camera zones.
+    r.button = null;
     if (enabled) {
-      if (t.clientX < zoneX) {
+      const b = hitButton(t.clientX, t.clientY);
+      if (b) {
+        r.owner = OWNER.BUTTON;
+        r.button = b;
+        b.touchId = r.id;
+        b.el.classList.add('down');
+        pressAction(b.id);
+      } else if (inJoystickZone(t.clientX)) {
         if (joystickId === -1) {
           r.owner = OWNER.JOYSTICK;
           joystickId = r.id;
@@ -228,9 +384,16 @@ function release(r) {
     cameraId = -1;
     input.look.active = false;
   }
+  if (r.owner === OWNER.BUTTON && r.button) {
+    const b = r.button;
+    b.touchId = -1;
+    b.el.classList.remove('down');
+    releaseAction(b.id);
+  }
   r.inUse = false;
   r.id = -1;
   r.owner = OWNER.NONE;
+  r.button = null;
   if (input.touchCount > 0) input.touchCount--;
   updateMarker(r);
 }

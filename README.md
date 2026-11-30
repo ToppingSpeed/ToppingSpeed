@@ -23,6 +23,7 @@ Then open `http://localhost:8000`. The game only takes touch input. To try it on
 
 ## Debugging on an iPad
 
-- Tap with three fingers at once to open or close the debug panel.
+- Tap with three fingers at once to open or close the debug panel. It has teleports to every test station, control options and live player stats.
+- The bar at the top shows the player's state, speed and sprint level while testing movement (turn it off in the debug panel).
 - Errors show as a red badge under the FPS counter and are listed at the bottom of the debug panel.
 - For the full console, connect the iPad to a Mac and use Safari > Develop.
