@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+  <title>Topping Speed</title>
+  <meta name="description" content="Topping Speed: a fast parkour pizza-delivery game for iPad.">
+
+  <!-- Home Screen web app (iPad) -->
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Topping Speed">
+  <meta name="application-name" content="Topping Speed">
+  <meta name="theme-color" content="#6A4C93">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="manifest" href="manifest.json">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png">
+  <link rel="icon" type="image/png" sizes="180x180" href="icons/icon-180.png">
+
+  <link rel="preload" href="fonts/fredoka-latin-700-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="modulepreload" href="lib/three.core.js">
+  <link rel="modulepreload" href="lib/three.module.js">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+  <!-- 3D view -->
+  <canvas id="game" aria-label="Topping Speed"></canvas>
+
+  <!-- Game touches land here: joystick on the left, camera drag on the right -->
+  <div id="touch-layer"></div>
+
+  <!-- HUD layer: only elements marked .interactive take touches -->
+  <div id="ui">
+    <div id="fps" class="hidden">-- FPS</div>
+    <div id="error-badge" class="hidden"></div>
+    <div id="joystick" class="hidden">
+      <div class="joy-base"></div>
+      <div class="joy-knob"></div>
+    </div>
+    <div id="touch-markers"></div>
+  </div>
+
+  <!-- Full-screen menus and overlays (pause, rotate, narrow window) -->
+  <div id="screens"></div>
+
+  <!-- Debug panel: three-finger tap -->
+  <div id="debug-panel" class="hidden"></div>
+
+  <!-- Shown until main.js starts; replaced by a message if it can't -->
+  <div id="boot-message">
+    <div class="boot-card">
+      <div class="boot-title">Topping Speed</div>
+      <div class="boot-text">Loading&hellip;</div>
+    </div>
+  </div>
+
+  <script>
+    // Boot guard: on an iPad there is no console, so explain start-up failures on screen.
+    (function () {
+      window.__tsBootErrors = [];
+      function note(message) {
+        if (window.__tsBootErrors.length < 20) window.__tsBootErrors.push(String(message));
+      }
+      window.addEventListener('error', function (e) {
+        var t = e.target;
+        if (t && t !== window && (t.src || t.href)) {
+          note('Could not load ' + String(t.src || t.href).split('/').slice(-2).join('/'));
+        } else {
+          note((e.message || 'Error') + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''));
+        }
+      }, true);
+      window.addEventListener('unhandledrejection', function (e) {
+        var r = e.reason;
+        note('Promise: ' + (r && r.message ? r.message : r));
+      });
+      setTimeout(function () {
+        if (window.__tsBooted) return;
+        var box = document.getElementById('boot-message');
+        if (!box) return;
+        var why = location.protocol === 'file:'
+          ? 'Open the game from its github.io link or a local web server. Browsers block game files opened straight from disk.'
+          : 'Something stopped the game from starting. Try reloading the page.';
+        var details = window.__tsBootErrors.join('\n');
+        box.querySelector('.boot-text').textContent = why;
+        if (details) {
+          var pre = document.createElement('pre');
+          pre.className = 'boot-errors';
+          pre.textContent = details;
+          box.querySelector('.boot-card').appendChild(pre);
+        }
+      }, 8000);
+    })();
+  </script>
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

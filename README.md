@@ -1,0 +1,28 @@
+# Topping Speed
+
+A fast third-person parkour pizza-delivery game for iPad, built with plain JavaScript modules and Three.js. No build step: it runs straight from GitHub Pages.
+
+The game is built in phases from SPEC.md. See `CHANGELOG.md` for what's done so far.
+
+## Play on an iPad
+
+1. Push to the `main` branch and turn on GitHub Pages: Settings > Pages > Source: "Deploy from a branch", branch `main`, folder `/ (root)`.
+2. Open the github.io link in Safari on the iPad.
+3. Tap Share > Add to Home Screen, then always play from the Home Screen icon. It runs full screen and keeps your save safe.
+4. If the iPad shows an old version, add `?v=2` (then 3, 4...) to the link.
+
+## Run it on a computer
+
+ES modules don't load from `file://`, so serve the folder:
+
+```
+python3 -m http.server 8000
+```
+
+Then open `http://localhost:8000`. The game only takes touch input. To try it on a computer, turn on touch emulation in the browser's developer tools (an iPad in landscape).
+
+## Debugging on an iPad
+
+- Tap with three fingers at once to open or close the debug panel.
+- Errors show as a red badge under the FPS counter and are listed at the bottom of the debug panel.
+- For the full console, connect the iPad to a Mac and use Safari > Develop.

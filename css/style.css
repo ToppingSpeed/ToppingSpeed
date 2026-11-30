@@ -1,0 +1,597 @@
+/* Topping Speed: styles. iPad only, landscape, touch only. No hover states anywhere. */
+
+@font-face {
+  font-family: 'Fredoka';
+  src: url('../fonts/fredoka-latin-600-normal.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Fredoka';
+  src: url('../fonts/fredoka-latin-700-normal.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --tomato: #E63946;
+  --tomato-dark: #B82A36;
+  --cheese: #FFC93C;
+  --basil: #2A9D8F;
+  --crust: #E9C46A;
+  --ink: #1A1423;
+  --sky-top: #6A4C93;
+  --sky-horizon: #FF9F68;
+
+  /* UI scale from the window's shorter side; set by platform.js */
+  --s: 1;
+
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
+  --edge: calc(12px * var(--s));
+
+  --font: 'Fredoka', ui-rounded, 'SF Pro Rounded', system-ui, -apple-system, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+
+  /* Chunky dark outline for white text */
+  --outline:
+    0 calc(3px * var(--s)) 0 var(--ink),
+    calc(2px * var(--s)) calc(2px * var(--s)) 0 var(--ink),
+    calc(-2px * var(--s)) calc(2px * var(--s)) 0 var(--ink),
+    calc(2px * var(--s)) calc(-2px * var(--s)) 0 var(--ink),
+    calc(-2px * var(--s)) calc(-2px * var(--s)) 0 var(--ink),
+    0 calc(-2px * var(--s)) 0 var(--ink),
+    calc(2px * var(--s)) 0 0 var(--ink),
+    calc(-2px * var(--s)) 0 0 var(--ink);
+}
+
+/* Block zoom, scrolling, selection, long-press menus and pull-to-refresh. */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: none;
+}
+
+html,
+body {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  overscroll-behavior: none;
+  background: var(--sky-top);
+}
+
+body {
+  font-family: var(--font);
+  font-weight: 600;
+  color: #fff;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Panels that are allowed to scroll vertically (debug panel, long menus later). */
+.scrollable,
+.scrollable * {
+  touch-action: pan-y;
+}
+.scrollable {
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.hidden {
+  display: none !important;
+}
+
+/* ---------- Layers ---------- */
+
+#game {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 0;
+}
+
+#touch-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+}
+
+#ui {
+  position: fixed;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+}
+#ui .interactive {
+  pointer-events: auto;
+}
+
+#screens {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  pointer-events: none;
+}
+
+#debug-panel {
+  z-index: 20;
+}
+
+#boot-message {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: calc(var(--safe-top) + 24px) calc(var(--safe-right) + 24px) calc(var(--safe-bottom) + 24px) calc(var(--safe-left) + 24px);
+  background: linear-gradient(180deg, var(--sky-top) 0%, var(--sky-horizon) 100%);
+}
+.boot-card {
+  max-width: 640px;
+  text-align: center;
+}
+.boot-title {
+  font-weight: 700;
+  font-size: 56px;
+  text-shadow: var(--outline);
+  letter-spacing: 0.02em;
+}
+.boot-text {
+  margin-top: 12px;
+  font-size: 22px;
+  text-shadow: 0 2px 0 var(--ink);
+}
+.boot-errors {
+  margin-top: 16px;
+  padding: 12px;
+  text-align: left;
+  white-space: pre-wrap;
+  font: 13px/1.4 var(--mono);
+  background: rgba(26, 20, 35, 0.75);
+  border-radius: 10px;
+}
+
+/* ---------- FPS counter and error badge (top-left corner) ---------- */
+
+#fps {
+  position: absolute;
+  top: calc(var(--safe-top) + 6px);
+  left: calc(var(--safe-left) + 6px);
+  padding: 2px 8px;
+  border-radius: 8px;
+  font: 700 calc(13px * var(--s)) / 1.3 var(--mono);
+  color: #7CFC9A;
+  background: rgba(26, 20, 35, 0.55);
+}
+#fps.okay { color: var(--cheese); }
+#fps.bad { color: #FF6B6B; }
+
+#error-badge {
+  position: absolute;
+  top: calc(var(--safe-top) + 6px + 26px * var(--s));
+  left: calc(var(--safe-left) + 6px);
+  padding: 2px 8px;
+  border-radius: 8px;
+  font: 700 calc(12px * var(--s)) / 1.3 var(--mono);
+  color: #fff;
+  background: var(--tomato);
+}
+
+/* ---------- Floating joystick ---------- */
+
+#joystick {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  will-change: transform;
+  --joy-r: 80px;
+  --knob-r: 34px;
+}
+.joy-base {
+  position: absolute;
+  left: calc(var(--joy-r) * -1);
+  top: calc(var(--joy-r) * -1);
+  width: calc(var(--joy-r) * 2);
+  height: calc(var(--joy-r) * 2);
+  border-radius: 50%;
+  border: calc(4px * var(--s)) solid rgba(255, 255, 255, 0.9);
+  background: rgba(26, 20, 35, 0.35);
+  opacity: 0.45;
+}
+.joy-knob {
+  position: absolute;
+  left: calc(var(--knob-r) * -1);
+  top: calc(var(--knob-r) * -1);
+  width: calc(var(--knob-r) * 2);
+  height: calc(var(--knob-r) * 2);
+  border-radius: 50%;
+  background: #fff;
+  border: calc(4px * var(--s)) solid var(--ink);
+  opacity: 0.85;
+  will-change: transform;
+}
+#joystick.full .joy-base {
+  opacity: 0.7;
+  border-color: var(--cheese);
+}
+
+/* ---------- Debug touch markers ---------- */
+
+.touch-marker {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 64px;
+  height: 64px;
+  margin: -32px 0 0 -32px;
+  border-radius: 50%;
+  border: 3px solid #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 700 12px/1 var(--mono);
+  color: #fff;
+  text-shadow: 0 1px 0 var(--ink);
+  will-change: transform;
+}
+.touch-marker.joystick { border-color: var(--cheese); background: rgba(255, 201, 60, 0.25); }
+.touch-marker.camera { border-color: var(--basil); background: rgba(42, 157, 143, 0.25); }
+.touch-marker.none { border-color: #fff; background: rgba(255, 255, 255, 0.15); }
+
+/* ---------- Shared buttons ---------- */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: calc(56px * var(--s));
+  min-width: calc(56px * var(--s));
+  padding: 0 calc(22px * var(--s));
+  border: calc(4px * var(--s)) solid var(--ink);
+  border-radius: calc(18px * var(--s));
+  background: var(--tomato);
+  box-shadow: 0 calc(6px * var(--s)) 0 var(--ink);
+  font-family: var(--font);
+  font-weight: 700;
+  font-size: calc(24px * var(--s));
+  color: #fff;
+  text-shadow: var(--outline);
+  transition: transform 60ms ease-out, box-shadow 60ms ease-out;
+}
+.btn.yellow { background: var(--cheese); }
+.btn.green { background: var(--basil); }
+.btn.pressed {
+  transform: translateY(calc(4px * var(--s)));
+  box-shadow: 0 calc(2px * var(--s)) 0 var(--ink);
+  filter: brightness(1.12);
+}
+
+/* Panels pop in with a quick squash and stretch. */
+@keyframes pop-in {
+  0% { transform: scale(0.6, 0.6); opacity: 0; }
+  55% { transform: scale(1.08, 0.94); opacity: 1; }
+  75% { transform: scale(0.96, 1.05); }
+  100% { transform: scale(1, 1); }
+}
+.pop-in {
+  animation: pop-in 320ms cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+
+/* ---------- Full-screen screens ---------- */
+
+.screen {
+  position: absolute;
+  inset: 0;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: calc(var(--safe-top) + var(--edge)) calc(var(--safe-right) + var(--edge)) calc(var(--safe-bottom) + var(--edge)) calc(var(--safe-left) + var(--edge));
+}
+
+.screen h1 {
+  margin: 0;
+  font-weight: 700;
+  font-size: calc(54px * var(--s));
+  line-height: 1.05;
+  text-shadow: var(--outline);
+  letter-spacing: 0.01em;
+}
+.screen p {
+  margin: calc(14px * var(--s)) 0 0;
+  max-width: calc(560px * var(--s));
+  font-size: calc(22px * var(--s));
+  line-height: 1.3;
+  text-shadow: 0 calc(2px * var(--s)) 0 var(--ink);
+}
+
+/* System screens (rotate, narrow) sit above everything, including the debug panel. */
+.screen.system {
+  position: fixed;
+  z-index: 30;
+}
+
+/* Rotate your iPad */
+.screen.rotate {
+  background:
+    radial-gradient(circle at 50% 38%, rgba(255, 201, 60, 0.35) 0%, rgba(255, 201, 60, 0) 55%),
+    linear-gradient(180deg, var(--tomato) 0%, var(--tomato-dark) 100%);
+}
+.rotate-icon {
+  position: relative;
+  width: 96px;
+  height: 132px;
+  margin-bottom: 40px;
+  border: 8px solid var(--ink);
+  border-radius: 16px;
+  background: #fff;
+  box-shadow: 0 6px 0 var(--ink);
+  animation: rotate-ipad 2.4s ease-in-out infinite;
+}
+.rotate-icon::after {
+  /* home button / camera dot */
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 5px;
+  width: 8px;
+  height: 8px;
+  margin-left: -4px;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.rotate-icon .slice {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  margin: -22px 0 0 -18px;
+  border-left: 18px solid transparent;
+  border-right: 18px solid transparent;
+  border-top: 44px solid var(--cheese);
+  filter: drop-shadow(0 -4px 0 var(--crust));
+}
+@keyframes rotate-ipad {
+  0%, 20% { transform: rotate(0deg); }
+  50%, 80% { transform: rotate(-90deg); }
+  100% { transform: rotate(0deg); }
+}
+.screen.rotate h1,
+.screen.rotate p {
+  /* Portrait text uses the narrow side, so size by width instead */
+  font-size: min(calc(54px * var(--s)), 9vw);
+}
+.screen.rotate p {
+  font-size: min(calc(22px * var(--s)), 4.6vw);
+}
+
+/* Window too narrow (Split View / Stage Manager) */
+.screen.narrow {
+  background:
+    radial-gradient(circle at 50% 30%, rgba(255, 159, 104, 0.45) 0%, rgba(255, 159, 104, 0) 60%),
+    linear-gradient(180deg, var(--sky-top) 0%, #3B2F52 100%);
+}
+.screen.narrow h1 {
+  font-size: min(calc(46px * var(--s)), 8vw);
+}
+.screen.narrow p {
+  font-size: min(calc(20px * var(--s)), 4.4vw);
+}
+.narrow-icon {
+  position: relative;
+  width: 120px;
+  height: 84px;
+  margin-bottom: 36px;
+  border: 7px solid var(--ink);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.25);
+  box-shadow: 0 6px 0 var(--ink);
+}
+.narrow-icon .fill {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  bottom: 4px;
+  border-radius: 5px;
+  background: var(--cheese);
+  animation: widen 2s ease-in-out infinite;
+}
+@keyframes widen {
+  0%, 15% { width: 34%; }
+  55%, 85% { width: calc(100% - 8px); }
+  100% { width: 34%; }
+}
+
+/* Pause (placeholder until Phase 8) */
+.screen.pause {
+  background: rgba(26, 20, 35, 0.55);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+}
+.pause-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.screen.pause .btn {
+  margin-top: calc(28px * var(--s));
+  min-width: calc(220px * var(--s));
+}
+
+/* ---------- Debug panel ---------- */
+
+#debug-panel {
+  position: fixed;
+  top: calc(var(--safe-top) + 8px);
+  right: calc(var(--safe-right) + 8px);
+  bottom: calc(var(--safe-bottom) + 8px);
+  width: min(calc(360px * var(--s)), calc(100% - var(--safe-left) - var(--safe-right) - 16px));
+  display: flex;
+  flex-direction: column;
+  border: 3px solid var(--ink);
+  border-radius: 16px;
+  background: rgba(26, 20, 35, 0.88);
+  box-shadow: 0 6px 0 rgba(0, 0, 0, 0.35);
+  overflow: hidden;
+}
+.debug-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 8px 8px 14px;
+  background: var(--tomato);
+  border-bottom: 3px solid var(--ink);
+}
+.debug-head .title {
+  font-weight: 700;
+  font-size: calc(22px * var(--s));
+  text-shadow: var(--outline);
+}
+.debug-head .btn {
+  min-height: calc(56px * var(--s));
+  font-size: calc(18px * var(--s));
+  padding: 0 calc(16px * var(--s));
+  background: var(--ink);
+  border-color: #fff;
+  box-shadow: none;
+}
+.debug-body {
+  flex: 1;
+  padding: 6px 12px 14px;
+}
+.debug-section {
+  margin-top: 10px;
+}
+.debug-section h2 {
+  margin: 0 0 4px;
+  font-size: calc(14px * var(--s));
+  font-weight: 700;
+  color: var(--cheese);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.debug-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 3px 0;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font-size: calc(14px * var(--s));
+}
+.debug-row .label {
+  color: rgba(255, 255, 255, 0.7);
+  white-space: nowrap;
+}
+.debug-row .value {
+  font-family: var(--mono);
+  font-weight: 600;
+  text-align: right;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+.debug-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+.debug-buttons .btn {
+  flex: 1 1 calc(50% - 8px);
+  min-height: calc(56px * var(--s));
+  font-size: calc(16px * var(--s));
+  padding: 0 10px;
+  box-shadow: 0 calc(4px * var(--s)) 0 var(--ink);
+  background: #3B2F52;
+}
+.debug-buttons .btn.on {
+  background: var(--basil);
+}
+.debug-errors {
+  margin: 4px 0 0;
+  padding: 8px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font: calc(12px * var(--s)) / 1.4 var(--mono);
+  color: #FFB4B4;
+  background: rgba(0, 0, 0, 0.35);
+  border-radius: 8px;
+}
+
+/* Joystick direction dial in the debug panel */
+.joy-dial-row {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 6px 0;
+}
+.joy-dial {
+  position: relative;
+  flex: none;
+  width: calc(84px * var(--s));
+  height: calc(84px * var(--s));
+  border-radius: 50%;
+  border: 3px solid rgba(255, 255, 255, 0.8);
+  background:
+    radial-gradient(circle, rgba(255, 255, 255, 0.12) 0 9%, transparent 10%),
+    rgba(0, 0, 0, 0.3);
+}
+.joy-dial .arm {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 3px;
+  height: 0;
+  margin-left: -1.5px;
+  background: var(--cheese);
+  transform-origin: 50% 0;
+  border-radius: 2px;
+}
+.joy-dial .dot {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(16px * var(--s));
+  height: calc(16px * var(--s));
+  margin: calc(-8px * var(--s)) 0 0 calc(-8px * var(--s));
+  border-radius: 50%;
+  background: var(--cheese);
+  border: 2px solid var(--ink);
+}
+.joy-dial-text {
+  flex: 1;
+  font: 600 calc(14px * var(--s)) / 1.45 var(--mono);
+  white-space: pre;
+}
+.joy-dial-text .big {
+  font-family: var(--font);
+  font-weight: 700;
+  font-size: calc(22px * var(--s));
+  color: var(--cheese);
+}
