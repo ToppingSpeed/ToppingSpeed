@@ -306,41 +306,20 @@ export const CONFIG = {
     pushOutRate: 5,          // 1/s easing back out after a wall
   },
 
-  // Blocky courier (SPEC.md "Art, audio and game feel").
+  // The courier's model and animation live in js/anim (see docs/ANIMATION_GUIDE.md);
+  // poses and gaits are tuned in the Anim Lab (tools/animlab.html). These are the
+  // game-side extras around it.
   RIG: {
-    headSize: 0.45,
-    torsoHeight: 0.7,
-    torsoWidth: 0.5,
-    torsoDepth: 0.3,
-    legLength: 0.65,
-    legWidth: 0.22,
-    armLength: 0.7,
-    armWidth: 0.18,
-    shirtColour: 0xe63946,
-    capColour: 0xe63946,
-    trouserColour: 0x2b2d42,
-    shoeColour: 0x1a1423,
-    skinColour: 0xe0a878,
-    boxColour: 0xe9c46a,
-    boxSize: [0.55, 0.1, 0.55],
-    carryArmAngle: 70,       // deg, arms up holding the box
-    strideLength: 1.1,       // m per leg swing
-    runLegSwing: 55,         // deg at run speed
-    animeLean: 25,           // deg above 13 m/s
-    runLeanPerSpeed: 1.2,    // deg per m/s
-    poseSmoothing: 16,       // 1/s
-    yawSmoothing: 16,        // 1/s
-    slideLean: 70,           // deg, lying back
-    stretch: 1.3,            // dash stretch
-    afterImages: 3,
-    afterImageLife: 0.3,     // s
-    afterImageOpacity: 0.35,
-    landSquashPerSpeed: 0.012,
-    landSquashMax: 0.3,
-    landSquashTime: 0.15,
+    afterImages: 3,          // dash after-images, spawned at 0, 60 and 120 ms
+    afterImageGap: 0.06,     // s between them
+    afterImageLife: 0.25,    // s to fade out
+    afterImageOpacity: 0.4,
+    afterImageColour: 0xe63946,
+    blobRadius: 0.5,         // m, soft shadow under the feet
     splatGravity: 25,
     splatBounce: 0.35,
     splatSpeed: 9,
+    splatFade: 1.5,          // s before the flying parts fade out
   },
 
   // Touch buttons. Positions are px from the bottom-right corner of the safe area
