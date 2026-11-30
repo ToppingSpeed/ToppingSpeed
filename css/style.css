@@ -595,3 +595,105 @@ body {
   font-size: calc(22px * var(--s));
   color: var(--cheese);
 }
+
+/* ---------- Gameplay touch buttons ---------- */
+
+#buttons {
+  position: absolute;
+  inset: 0;
+  --btn-opacity: 0.45;
+}
+.touch-btn {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  border: calc(4px * var(--s)) solid rgba(26, 20, 35, 0.85);
+  background: var(--btn-colour, var(--tomato));
+  opacity: var(--btn-opacity);
+  color: #fff;
+  font-family: var(--font);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-shadow: var(--outline);
+  will-change: transform, opacity;
+  transition: opacity 60ms ease-out, filter 60ms ease-out;
+}
+.touch-btn .label {
+  position: relative;
+}
+/* Buttons light up when pressed. */
+.touch-btn.down {
+  opacity: 0.95;
+  filter: brightness(1.15);
+  box-shadow: 0 0 0 calc(4px * var(--s)) rgba(255, 255, 255, 0.85);
+}
+.btn-jump { --btn-colour: var(--tomato); }
+.btn-throw { --btn-colour: var(--crust); }
+.btn-dash { --btn-colour: #E8A317; }
+.btn-slide { --btn-colour: var(--basil); }
+.btn-interact { --btn-colour: #3B2F52; }
+.btn-tool1,
+.btn-tool2 {
+  --btn-colour: rgba(26, 20, 35, 0.5);
+  border-style: dashed;
+  border-color: rgba(255, 255, 255, 0.8);
+}
+.btn-pause,
+.btn-emote {
+  --btn-colour: rgba(26, 20, 35, 0.75);
+  border-color: rgba(255, 255, 255, 0.85);
+  opacity: 0.8;
+}
+/* Pause icon: two bars. */
+.btn-pause .label {
+  width: 34%;
+  height: 38%;
+  border-left: calc(7px * var(--s)) solid #fff;
+  border-right: calc(7px * var(--s)) solid #fff;
+}
+/* Dash on cooldown. */
+.touch-btn.cooldown {
+  filter: grayscale(0.85) brightness(0.75);
+}
+/* Roll needed: a ring flashes around Slide. */
+.touch-btn.ring::after {
+  content: '';
+  position: absolute;
+  inset: calc(-12px * var(--s));
+  border-radius: 50%;
+  border: calc(6px * var(--s)) solid var(--cheese);
+  animation: ring-flash 0.18s ease-in-out infinite alternate;
+}
+.touch-btn.ring {
+  opacity: 0.95;
+}
+@keyframes ring-flash {
+  from { opacity: 1; transform: scale(1); }
+  to { opacity: 0.35; transform: scale(1.08); }
+}
+
+/* Left-handed: corner readouts move to the other side. */
+body.left-handed #fps,
+body.left-handed #error-badge {
+  left: auto;
+  right: calc(var(--safe-right) + 6px);
+}
+
+/* ---------- Movement info bar (debug) ---------- */
+
+#info-bar {
+  position: absolute;
+  top: calc(var(--safe-top) + 6px);
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 3px 12px;
+  border-radius: 10px;
+  white-space: pre;
+  font: 700 calc(13px * var(--s)) / 1.35 var(--mono);
+  color: #fff;
+  background: rgba(26, 20, 35, 0.6);
+}

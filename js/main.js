@@ -5,14 +5,20 @@
 
 import * as THREE from '../lib/three.module.js';
 import { CONFIG } from './config.js';
+import { settings, setSetting } from './settings.js';
 import { platform, initPlatform, requestWakeLock } from './platform.js';
 import {
   input, initTouch, setTouchScale, setTouchEnabled, resetTouch, onThreeFingerTap,
-  forEachTouch, setShowTouchMarkers, getShowTouchMarkers,
+  forEachTouch, setShowTouchMarkers, getShowTouchMarkers, setButtonsVisible,
+  setButtonFlag, getActivePreset,
 } from './input/touch.js';
+import { actions, readStick, consumeActions, setCameraYaw, releaseAllActions } from './input/actions.js';
 import { initAudio, suspendAudio, resumeAudio, audioStatus, playTestBeep } from './audio/sfx.js';
 import { createSky } from './world/sky.js';
-import { createTestScene } from './world/testScene.js';
+import { createPlayground } from './world/playground.js';
+import { Player, PSTATE, PEVENT } from './player/player.js';
+import { CameraController } from './player/camera.js';
+import { Rig } from './player/rig.js';
 import { initFps, setFpsVisible, isFpsVisible, countFrame, resetFps, frameStats } from './ui/fps.js';
 import {
   initErrorCapture, initDebugPanel, addSection, toggleDebug, tickDebug,
@@ -47,7 +53,7 @@ export const game = {
 // Each state can define:
 //   simulate  run fixed physics steps (update)
 //   draw      render every frame (render)
-//   enter(prev), exit(next), update(dt), render(alpha)
+//   enter(prev), exit(next), update(dt), render(alpha, frameDt)
 const states = {
   [STATE.BOOT]: {
     simulate: false,
@@ -58,8 +64,15 @@ const states = {
     simulate: false,
     draw: false,
     enter() {
-      buildWorld();
-      setState(STATE.PLAYING);
+      // Signs use the bundled font, so wait for it (but never for long).
+      const fontReady = document.fonts && document.fonts.load
+        ? document.fonts.load("700 64px 'Fredoka'").catch(() => null)
+        : Promise.resolve();
+      const timeout = new Promise((resolve) => setTimeout(resolve, 1500));
+      Promise.race([fontReady, timeout]).then(() => {
+        buildWorld();
+        setState(STATE.PLAYING);
+      });
     },
   },
 
@@ -68,16 +81,30 @@ const states = {
     draw: true,
     enter() {
       setTouchEnabled(true);
+      setButtonsVisible(true);
     },
     exit() {
       setTouchEnabled(false);
+      releaseAllActions();
+      setButtonsVisible(false);
+      setButtonFlag('slide', 'ring', false);
     },
     update(dt) {
-      world.update(dt, input);
+      if (actions.pause.pressed) {
+        consumeActions();
+        setState(STATE.PAUSED);
+        return;
+      }
+      readStick(input.move);
+      player.update(dt, actions);
+      consumeActions();
       game.simTime += dt;
     },
-    render(alpha) {
-      world.render(alpha);
+    render(alpha, frameDt) {
+      renderPlayer(alpha, frameDt);
+      setButtonFlag('slide', 'ring', player.rollWarning);
+      const dashReady = player.state === PSTATE.AIR ? player.airDashes > 0 : player.dashCooldown <= 0 || player.state === PSTATE.DASH;
+      setButtonFlag('dash', 'cooldown', !dashReady);
     },
   },
 
@@ -91,7 +118,7 @@ const states = {
       hidePauseScreen();
     },
     render(alpha) {
-      world.render(alpha);
+      renderPlayer(alpha, 0);
     },
   },
 };
@@ -121,14 +148,18 @@ function togglePause() {
   else if (game.state === STATE.PAUSED) resumeFromPause();
 }
 
-// ---------- Rendering ----------
+// ---------- World, player, camera ----------
 
 let canvas = null;
 let renderer = null;
 let scene = null;
 let camera = null;
 let sky = null;
-let world = null;
+let map = null;
+let player = null;
+let rig = null;
+let camCtrl = null;
+const focus = new THREE.Vector3();
 
 function createRenderer() {
   canvas = document.getElementById('game');
@@ -147,10 +178,44 @@ function createRenderer() {
 
 function buildWorld() {
   sky = createSky(scene);
-  world = createTestScene(scene, camera);
+  map = createPlayground(scene);
+  player = new Player(map.collision);
+  camCtrl = new CameraController(camera);
+  camCtrl.setWorld(map.collision);
+  rig = new Rig(scene, player);
+  player.on(onPlayerEvent);
+  teleport(map.spawn);
   applyQuality(game.quality);
-  world.render(1);
+  renderPlayer(1, 0);
+  buildTeleportButtons();
 }
+
+function teleport(t) {
+  player.spawn(t.x, t.y + 0.05, t.z, t.yaw);
+  camCtrl.snapBehind(t.yaw);
+}
+
+function lerpAngle(a, b, t) {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+}
+
+// Interpolates the player between physics steps and places the rig and camera.
+function renderPlayer(alpha, frameDt) {
+  const x = player.prevX + (player.x - player.prevX) * alpha;
+  const y = player.prevY + (player.y - player.prevY) * alpha;
+  const z = player.prevZ + (player.z - player.prevZ) * alpha;
+  const yaw = lerpAngle(player.prevYaw, player.yaw, alpha);
+  rig.update(frameDt, x, y, z, yaw);
+  camCtrl.update(frameDt, x, y, z, player);
+  setCameraYaw(camCtrl.yaw);
+  focus.set(x, y, z);
+  sky.update(camera, focus);
+}
+
+// ---------- Rendering ----------
 
 // Pixel ratio = min(devicePixelRatio, 1.5), lowered by the quality preset and render scale.
 function applyRenderSize() {
@@ -172,7 +237,10 @@ function applyQuality(name) {
   if (sky) sky.setShadowMapSize(size);
   if (shadowsChanged) {
     scene.traverse((o) => {
-      if (o.material) o.material.needsUpdate = true;
+      if (o.material) {
+        const list = Array.isArray(o.material) ? o.material : [o.material];
+        for (const m of list) m.needsUpdate = true;
+      }
     });
   }
   applyRenderSize();
@@ -211,7 +279,7 @@ function frame(now) {
 
   if (def.simulate && !blocked) {
     accumulator += frameDt;
-    while (accumulator >= FIXED_DT && steps < LOOP.maxStepsPerFrame) {
+    while (accumulator >= FIXED_DT && steps < LOOP.maxStepsPerFrame && game.def === def) {
       def.update(FIXED_DT);
       accumulator -= FIXED_DT;
       steps++;
@@ -220,15 +288,16 @@ function frame(now) {
     if (accumulator >= FIXED_DT) accumulator %= FIXED_DT;
   }
 
-  if ((def.draw || redrawRequested) && def.render && !blocked) {
-    def.render(def.simulate ? accumulator / FIXED_DT : 1);
-    sky.update(camera, world.focus);
+  const cur = game.def;
+  if ((cur.draw || redrawRequested) && cur.render && !blocked) {
+    cur.render(cur.simulate ? accumulator / FIXED_DT : 1, frameDt);
     renderer.render(scene, camera);
     redrawRequested = false;
-    if (def.draw) countFrame(now, steps);
+    if (cur.draw) countFrame(now, steps);
   }
 
   tickDebug(now);
+  tickInfoBar(now);
 }
 
 // ---------- Platform events ----------
@@ -251,6 +320,47 @@ function onBlockChange(reasons) {
   else resumeAudio();
 }
 
+// ---------- Player events (debug move feed) ----------
+
+const moveLog = [];
+
+function onPlayerEvent(type, value) {
+  if (type === PEVENT.RESPAWN) camCtrl.snapBehind(player.yaw);
+  let text = type;
+  if (type === PEVENT.LAND) {
+    if (value < 4) return; // skip tiny steps off kerbs
+    text = 'land ' + value.toFixed(1) + ' m/s';
+  } else if (type === PEVENT.HARD_LANDING) text = 'hard landing (pizza -' + value + ')';
+  else if (type === PEVENT.SPLAT) text = 'SPLAT (pizza -' + value + ')';
+  else if (type === PEVENT.WATER) text = 'water (heat -' + value + ')';
+  moveLog.push(game.simTime.toFixed(1) + ' s  ' + text);
+  if (moveLog.length > CONFIG.DEBUG.moveLogLength) moveLog.shift();
+}
+
+// ---------- Movement info bar ----------
+
+let infoBarEl = null;
+let infoBarOn = CONFIG.DEBUG.showInfoBar;
+let infoBarLast = 0;
+
+function setInfoBar(on) {
+  infoBarOn = on;
+  infoBarEl.classList.toggle('hidden', !on);
+}
+
+function tickInfoBar(now) {
+  if (!infoBarOn || !player || now - infoBarLast < 1000 / CONFIG.DEBUG.infoBarRefreshHz) return;
+  infoBarLast = now;
+  const sp = player.hSpeed;
+  const text =
+    player.state.toUpperCase() + (player.animeRun ? ' (ANIME RUN)' : player.crouching ? ' (CROUCH)' : player.wallSliding ? ' (WALL SLIDE)' : '') +
+    '   ' + sp.toFixed(1) + ' m/s  ' + Math.round(sp * 3.6) + ' km/h' +
+    '   sprint ' + Math.round(player.sprintLevel * 100) + '%' +
+    '   double jump ' + (player.canDoubleJump ? 'yes' : 'no') +
+    '   air dash ' + (player.airDashes > 0 ? 'yes' : 'no');
+  if (infoBarEl.textContent !== text) infoBarEl.textContent = text;
+}
+
 // ---------- Debug panel ----------
 
 const ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
@@ -258,6 +368,10 @@ const DIRECTIONS = ['Up', 'Up-right', 'Right', 'Down-right', 'Down', 'Down-left'
 
 function sign(v) {
   return (v >= 0 ? '+' : '') + v.toFixed(2);
+}
+
+function onOff(v) {
+  return v ? 'on' : 'off';
 }
 
 function buildJoystickDial() {
@@ -292,8 +406,44 @@ function buildJoystickDial() {
   return { row, update };
 }
 
+let teleportSection = null;
+
+function buildTeleportButtons() {
+  if (!teleportSection || !map) return;
+  teleportSection.buttons(map.teleports.map((t) => ({
+    label: t.label,
+    onTap: () => {
+      teleport(t);
+      if (game.state === STATE.PAUSED) redrawRequested = true;
+    },
+  })));
+}
+
 function buildDebugPanel() {
   initDebugPanel(document.getElementById('debug-panel'));
+
+  addSection('Player')
+    .row('State', () => (player ? player.state + ' for ' + player.stateTime.toFixed(1) + ' s' : '-'))
+    .row('Speed', () => (player ? player.hSpeed.toFixed(2) + ' m/s (' + Math.round(player.hSpeed * 3.6) + ' km/h), up ' + player.vy.toFixed(1) : '-'))
+    .row('Sprint', () => (player ? Math.round(player.sprintLevel * 100) + '%, top speed ' + player.topSpeed.toFixed(1) + ' m/s' : '-'))
+    .row('Position', () => (player ? player.x.toFixed(1) + ', ' + player.y.toFixed(2) + ', ' + player.z.toFixed(1) : '-'))
+    .row('Moves left', () => (player ? 'double jump ' + (player.canDoubleJump ? 'yes' : 'no') + ', air dash ' + player.airDashes + ', dash cooldown ' + Math.max(0, player.dashCooldown).toFixed(1) : '-'))
+    .row('Recent moves', () => (moveLog.length ? moveLog.slice().reverse().join('\n') : 'none yet'));
+
+  teleportSection = addSection('Teleport');
+
+  addSection('Controls').buttons([
+    { label: () => 'Layout: ' + settings.layoutPreset + (settings.layoutPreset === 'auto' ? ' (' + getActivePreset() + ')' : ''),
+      onTap: () => {
+        const order = ['auto', 'standard', 'wide'];
+        setSetting('layoutPreset', order[(order.indexOf(settings.layoutPreset) + 1) % order.length]);
+      } },
+    { label: 'Left-handed', isOn: () => settings.leftHanded, onTap: () => setSetting('leftHanded', !settings.leftHanded) },
+    { label: () => 'Slide: ' + settings.slideMode, onTap: () => setSetting('slideMode', settings.slideMode === 'hold' ? 'toggle' : 'hold') },
+    { label: 'Invert camera', isOn: () => settings.invertCameraY, onTap: () => setSetting('invertCameraY', !settings.invertCameraY) },
+    { label: 'Camera follow', isOn: () => settings.cameraAutoFollow, onTap: () => setSetting('cameraAutoFollow', !settings.cameraAutoFollow) },
+    { label: 'Info bar', isOn: () => infoBarOn, onTap: () => setInfoBar(!infoBarOn) },
+  ]);
 
   addSection('Performance')
     .row('Frame rate', () => frameStats.fps.toFixed(1) + ' FPS')
@@ -307,7 +457,7 @@ function buildDebugPanel() {
     .row('State', () => game.state + (game.previous ? ' (from ' + game.previous + ')' : ''))
     .row('Paused by', () => (platform.blocked ? Array.from(platform.blockedBy).join(', ') : 'nothing'))
     .row('Play time', () => game.simTime.toFixed(1) + ' s')
-    .row('Test cube', () => (world ? world.getDebugInfo() : '-'));
+    .row('Map', () => (map ? map.name : '-'));
 
   const dial = buildJoystickDial();
   addSection('Joystick').custom(dial.row, dial.update);
@@ -317,9 +467,13 @@ function buildDebugPanel() {
     .row('Tracked', () => {
       let s = '';
       forEachTouch((r) => {
-        s += (s ? '\n' : '') + '#' + r.id + ' ' + r.owner + ' (' + Math.round(r.x) + ', ' + Math.round(r.y) + ')';
+        s += (s ? '\n' : '') + '#' + r.id + ' ' + r.owner + (r.button ? ' ' + r.button.id : '') + ' (' + Math.round(r.x) + ', ' + Math.round(r.y) + ')';
       });
       return s || 'none';
+    })
+    .row('Buttons held', () => {
+      const held = ['jump', 'dash', 'slide', 'throw', 'tool1', 'tool2'].filter((id) => actions[id].held);
+      return held.length ? held.join(', ') : 'none';
     })
     .row('Camera drag', () => (input.look.active ? 'dragging, ' : '') + 'total x ' + Math.round(input.look.totalX) + ', y ' + Math.round(input.look.totalY));
 
@@ -361,6 +515,8 @@ function boot() {
   initAudio();
   buildDebugPanel();
   onThreeFingerTap(toggleDebug);
+  infoBarEl = document.getElementById('info-bar');
+  setInfoBar(infoBarOn);
 
   // The first tap also asks to keep the screen awake.
   window.addEventListener('touchend', () => requestWakeLock(), { once: true, capture: true, passive: true });
@@ -375,7 +531,13 @@ function boot() {
   window.__tsBooted = true;
 
   // Handy from Safari's Web Inspector.
-  window.ToppingSpeed = { CONFIG, STATE, game, input, platform, setState, three: { THREE, renderer, scene, camera } };
+  window.ToppingSpeed = {
+    CONFIG, STATE, game, input, actions, platform, settings, setState, setSetting,
+    get player() { return player; },
+    get map() { return map; },
+    teleport: (i) => teleport(map.teleports[i]),
+    three: { THREE, get renderer() { return renderer; }, get scene() { return scene; }, get camera() { return camera; } },
+  };
 
   requestAnimationFrame(frame);
 }
