@@ -161,6 +161,16 @@ body {
   font-size: 22px;
   text-shadow: 0 2px 0 var(--ink);
 }
+.boot-hint {
+  margin-top: 14px;
+  font-size: 17px;
+  opacity: 0.9;
+  text-shadow: 0 2px 0 var(--ink);
+}
+.boot-reload {
+  margin-top: 20px;
+  min-width: 200px;
+}
 .boot-errors {
   margin-top: 16px;
   padding: 12px;

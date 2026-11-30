@@ -58,6 +58,8 @@
 
   <script>
     // Boot guard: on an iPad there is no console, so explain start-up failures on screen.
+    // The loading screen stays up until main.js calls __tsReady(); if it can't start,
+    // __tsBootFail() (or the timer below) shows what went wrong and a Reload button.
     (function () {
       window.__tsBootErrors = [];
       function note(message) {
@@ -75,22 +77,58 @@
         var r = e.reason;
         note('Promise: ' + (r && r.message ? r.message : r));
       });
-      setTimeout(function () {
-        if (window.__tsBooted) return;
+
+      var failed = false;
+      window.__tsReady = function () {
+        window.__tsIsReady = true;
+        var box = document.getElementById('boot-message');
+        if (box && !failed) box.parentNode.removeChild(box);
+      };
+      window.__tsBootFail = function (reason) {
+        if (failed || window.__tsIsReady) return;
+        failed = true;
         var box = document.getElementById('boot-message');
         if (!box) return;
-        var why = location.protocol === 'file:'
-          ? 'Open the game from its github.io link or a local web server. Browsers block game files opened straight from disk.'
-          : 'Something stopped the game from starting. Try reloading the page.';
+        var card = box.querySelector('.boot-card');
+        box.querySelector('.boot-text').textContent = reason;
         var details = window.__tsBootErrors.join('\n');
-        box.querySelector('.boot-text').textContent = why;
         if (details) {
           var pre = document.createElement('pre');
           pre.className = 'boot-errors';
           pre.textContent = details;
-          box.querySelector('.boot-card').appendChild(pre);
+          card.appendChild(pre);
         }
-      }, 8000);
+        var hint = document.createElement('div');
+        hint.className = 'boot-hint';
+        hint.textContent = 'If this keeps happening, close Safari completely (swipe it away) and open the link again.';
+        card.appendChild(hint);
+        var btn = document.createElement('div');
+        btn.className = 'btn green allow-default boot-reload';
+        btn.textContent = 'Reload';
+        btn.onclick = function () { location.reload(); };
+        card.appendChild(btn);
+      };
+      setTimeout(function () {
+        if (window.__tsIsReady) return;
+        if (location.protocol === 'file:') {
+          window.__tsBootFail('Open the game from its github.io link or a local web server. Browsers block game files opened straight from disk.');
+        } else if (window.__tsBootErrors.length) {
+          window.__tsBootFail('Something stopped the game from starting.');
+        } else {
+          window.__tsBootFail('This is taking a long time. Check your internet connection, then reload.');
+        }
+      }, 15000);
+
+      // Service worker: always fetch the newest game files (see sw.js). ?nosw turns it off.
+      if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+        if (/[?&]nosw\b/.test(location.search)) {
+          navigator.serviceWorker.getRegistrations().then(function (regs) {
+            regs.forEach(function (r) { r.unregister(); });
+          });
+        } else {
+          navigator.serviceWorker.register('sw.js').catch(function () { /* the game works without it */ });
+        }
+      }
     })();
   </script>
   <script type="module" src="js/main.js"></script>

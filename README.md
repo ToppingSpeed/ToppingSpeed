@@ -9,7 +9,7 @@ The game is built in phases from SPEC.md. See `CHANGELOG.md` for what's done so 
 1. Push to the `main` branch and turn on GitHub Pages: Settings > Pages > Source: "Deploy from a branch", branch `main`, folder `/ (root)`.
 2. Open the github.io link in Safari on the iPad.
 3. Tap Share > Add to Home Screen, then always play from the Home Screen icon. It runs full screen and keeps your save safe.
-4. If the iPad shows an old version, add `?v=2` (then 3, 4...) to the link.
+4. The game asks GitHub for the newest files every time it starts (`sw.js`), so a normal reload picks up updates. If it still shows an old version or won't start, close Safari completely (swipe it away) and open the link again. Adding `?nosw` to the link turns this off for one load.
 
 ## Run it on a computer
 

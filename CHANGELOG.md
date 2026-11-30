@@ -2,6 +2,12 @@
 
 Each build phase from SPEC.md adds an entry here, so a new chat knows what's done.
 
+## Fix: loading after updates
+
+- **Problem:** GitHub Pages lets browsers reuse files for 10 minutes. An iPad could mix old and new game files after an update (for example an old `touch.js` with a new `main.js`), and the game stopped before it started. `?v=2` didn't help, because it only refreshes the page, not the scripts.
+- **`sw.js`:** a network-first service worker. Every load asks GitHub for each file (cheap when nothing changed). It keeps a copy of each file so the game also starts offline. `?nosw` in the link turns it off.
+- **Loading screen:** it now stays up until the world is built. If anything fails, it shows the error, a hint and a Reload button instead of a blank screen.
+
 ## Phase 1: Player movement
 
 **Status:** built. Test it on an iPad against the Phase 1 "Done when" list.

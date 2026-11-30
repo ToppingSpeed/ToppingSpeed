@@ -21,7 +21,7 @@ import { CameraController } from './player/camera.js';
 import { Rig } from './player/rig.js';
 import { initFps, setFpsVisible, isFpsVisible, countFrame, resetFps, frameStats } from './ui/fps.js';
 import {
-  initErrorCapture, initDebugPanel, addSection, toggleDebug, tickDebug,
+  initErrorCapture, initDebugPanel, addSection, toggleDebug, tickDebug, logError,
 } from './ui/debug.js';
 import { showRotateScreen } from './ui/screens/rotate.js';
 import { showNarrowScreen } from './ui/screens/narrow.js';
@@ -70,8 +70,14 @@ const states = {
         : Promise.resolve();
       const timeout = new Promise((resolve) => setTimeout(resolve, 1500));
       Promise.race([fontReady, timeout]).then(() => {
-        buildWorld();
+        try {
+          buildWorld();
+        } catch (err) {
+          failBoot(err);
+          return;
+        }
         setState(STATE.PLAYING);
+        if (window.__tsReady) window.__tsReady();
       });
     },
   },
@@ -505,6 +511,13 @@ function buildDebugPanel() {
 
 // ---------- Boot ----------
 
+// Shows a start-up failure on the loading screen (index.html's boot guard).
+function failBoot(err) {
+  logError((err && err.message ? err.message : String(err)) + (err && err.stack ? '\n' + String(err.stack).split('\n').slice(0, 3).join('\n') : ''));
+  if (window.__tsBootErrors && err) window.__tsBootErrors.push(err.message || String(err));
+  if (window.__tsBootFail) window.__tsBootFail('Something stopped the game from starting.');
+}
+
 function boot() {
   initErrorCapture(document.getElementById('error-badge'));
   setState(STATE.BOOT);
@@ -516,6 +529,11 @@ function boot() {
   buildDebugPanel();
   onThreeFingerTap(toggleDebug);
   infoBarEl = document.getElementById('info-bar');
+  if (!infoBarEl) {
+    infoBarEl = document.createElement('div');
+    infoBarEl.id = 'info-bar';
+    document.getElementById('ui').appendChild(infoBarEl);
+  }
   setInfoBar(infoBarOn);
 
   // The first tap also asks to keep the screen awake.
@@ -525,10 +543,7 @@ function boot() {
   onBlockChange(platform.blockedBy);
 
   setState(STATE.LOADING);
-
-  const bootMessage = document.getElementById('boot-message');
-  if (bootMessage) bootMessage.remove();
-  window.__tsBooted = true;
+  window.__tsBooted = true; // the loading screen goes once the world is built
 
   // Handy from Safari's Web Inspector.
   window.ToppingSpeed = {
@@ -542,4 +557,8 @@ function boot() {
   requestAnimationFrame(frame);
 }
 
-boot();
+try {
+  boot();
+} catch (err) {
+  failBoot(err);
+}
