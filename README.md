@@ -27,3 +27,7 @@ Then open `http://localhost:8000`. The game only takes touch input. To try it on
 - The bar at the top shows the player's state, speed and sprint level while testing movement (turn it off in the debug panel).
 - Errors show as a red badge under the FPS counter and are listed at the bottom of the debug panel.
 - For the full console, connect the iPad to a Mac and use Safari > Develop.
+
+## Anim Lab
+
+Open `tools/animlab.html` from the same place as the game (for example `http://localhost:8000/tools/animlab.html`). It plays every move, pose and character slowly from any angle, with the treadmill, onion skin, motion trails, a 40 px silhouette preview, a pose editor (Copy as JS) and automatic checks. Test animation changes there first, at 0.25x. The rules and numbers are in `docs/ANIMATION_GUIDE.md`.

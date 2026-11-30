@@ -2,6 +2,73 @@
 
 Each build phase from SPEC.md adds an entry here, so a new chat knows what's done.
 
+## Animation and characters (docs/ANIMATION_GUIDE.md)
+
+Every model and animation rebuilt to the animation guide, which now lives in the repo at `docs/ANIMATION_GUIDE.md`. Test everything in the new **Anim Lab** (`tools/animlab.html`) before it goes into the game.
+
+### What's new
+
+- `js/anim/`: the shared animation system, used by both the game and the Anim Lab.
+  - `math.js`: damping, easing, springs, angle helpers and noise.
+  - `pose.js`: sign-safe poses and `applyPose`.
+  - `poses.js`: the pose library.
+  - `locomotion.js`: distance-driven gaits.
+  - `recipes.js`: moves as timed keys.
+  - `layers.js`: masks and overlap.
+  - `ik.js`: soft two-bone IK, plus a 3D arm solver with an elbow pole.
+  - `face.js`: canvas faces.
+  - `build.js`: rounded toon parts with constant-width outlines, the guide's joint hierarchy and body builds.
+  - `cast.js`: the courier, the whole cast list and a seeded pedestrian generator.
+  - `props.js`: the guide's props, each with its own animation.
+  - `animator.js`: the character animator.
+- **The courier** (`js/player/rig.js`) is the guide's jointed rig: two-part arms and legs that bend at real knees and elbows, a red cap whose brim flaps on a spring, a chest logo, white soles and an expressive face. The face focuses when running, grits its teeth at sprint, flashes shock on hard landings, goes dizzy after a splat and blinks. The pizza box has a hinged lid that flaps open on hard landings.
+- **Carrying:** below 6 m/s the box is held in front with both hands IK'd onto its edges. Faster, in the air, wall sliding, vaulting, mantling and swimming, it rides up on the right palm (waiter carry), lagging and tilting on springs.
+- **Locomotion** blends walk, jog, run, sprint and anime run by speed, driven by distance so the feet never slide. Under ~5 m/s the feet follow designed paths: planted at exactly the ground speed, rolling heel to toe, then a swing arc, with leg IK and a hips drop. Faster, it uses the guide's cycle with stance compression. On top: lean into acceleration and slopes, bank into turns, counter-swinging shoulders, a head that looks into turns, a brake pose for hard stops, and shuffling feet when turning on the spot.
+- **Moves:**
+  - **Jumps:** a take-off stretch, then air poses driven by vertical speed, arm windmills on long falls, and a squash plus springy recovery on landing.
+  - **Double jump and roll:** a front flip around the hips; the roll is a forward roll around a lower pivot.
+  - **Walls:** the wall kick (turning away over 180 ms, mirrored for walls on either side) and the wall slide (with a 12 Hz scrape jitter).
+  - **Dash:** a stretch plus three fading after-images.
+  - **Ground moves:** the slide (with steering lean), the vault (left hand planted on the obstacle top) and the mantle (hand on the ledge).
+  - **Trouble:** the stumble; water (flailing with the pizza held up out of the water); ledge pops (legs tuck); step-ups (each foot keeps the step it stands on).
+  - **Splat:** parts fly apart, bounce once and fade, a bone pile pops up, and the respawn pops in (scale 0 to 1.1 to 1).
+- **Idle:** breathing, weight shifts, blinks and random fidgets every 6–10 s: look around, check the watch, spin the box on one finger, and stretch with the box overhead. Any input cancels them.
+- **Transitions** use the guide's blend table and never pop. Chest, head and arms trail the hips by a frame or three (overlap), and impacts snap on purpose.
+- **Blob shadow** under the courier on whatever is below.
+- **Anim Lab** (`tools/animlab.html`, not linked from the game):
+  - **Views and playback:** orbit, side, front, game camera and top views; 0.1x to 1x playback with frame stepping both ways.
+  - **Moves and poses:** 21 scripted game moves (with obstacles), every recipe and every pose (mirror and carry options), and the idle fidgets.
+  - **Treadmill:** speed, turn-rate, slope, carry and crouch controls.
+  - **Overlays:** onion skin (2 and 4 frames either side), hand, foot and head trails, silhouette mode and a 40 px preview.
+  - **Pose editor:** sliders for every joint, with Copy as JS.
+  - **Model viewer:** every cast member, a whole-cast line-up, random pedestrians, faces, signature moves and props.
+  - **Automatic checks:** joint ranges, sinking, foot sliding, hands in the torso, pose pops, squash volume and frame rate.
+  - Screenshot button. Everything works by touch.
+
+### Choices that fill gaps in, or differ from, the guide
+
+Each of these was found by testing in the Anim Lab.
+
+- **Shoulders use Euler order `XZY`, not `ZXY`.** With `ZXY`, `shoulderOut` turns inwards once an arm is above horizontal, so `victory`, `busted` and `takeoff` brought the hands together over (and through) the head instead of making a V. With `XZY` the guide's own numbers give the poses they describe. Thighs keep `ZXY`.
+- **New joints `shoulderTwistL/R`** (upper arm twist). Without them a bent forearm can only point straight ahead.
+- **Two-hand carry IKs the hands onto the box.** The `carryLow` numbers left the hands 0.16 m outside the box's edges.
+- **No whole-pose damping.** The guide's final `dampPose(λ 20)` cut the sprint's leg swing to about 62% and lagged it by about 50°, which made the feet slide. State changes ease out the offset from the old pose instead (inertialization), and only the chest, head and arms lag, for overlap.
+- **Walk cycle 1.1 m, thigh 26°** (was 1.5 m, 24°). Standing, these legs are fully straight, so a planted foot can only reach about ±0.27 m. A 0.75 m step made the feet slide or hover. The jog numbers already matched.
+- **Running bob** is lowest at mid-stance (the walk keeps "just after contact"), and runs add a stance-knee compression, so the feet meet the ground without a hard clamp.
+- **Ankle limits** of −60° (toes down) to +50° (toes up), soft. In the sprint's folded swing the "keep the foot level" formula asked for over 100°.
+- **Roll** uses a lower tuck (`rollTuck`): around the 0.5 m pivot the standard tuck swept the body through the floor.
+- **Landing squash** lasts 0.12 s (rule 10); the landing pose still recovers over 150 ms. Fast landings recover the legs smoothly so the stride isn't kicked.
+- **Pose pops** are measured as a joint leaving its own path by more than 30° in a frame (excluding snaps). A smooth sprint knee turns 25–30° a frame.
+- **Faces** are drawn 20% bigger than the guide's 36 × 56 px eyes; they read better on the big head.
+- **Added poses:** `rollTuck`, `crouch`, `ledgeTuck`, `swim`, `checkWatch`, `boxSpin`, `stretch`, `laugh`. **Added recipes:** backflip, fist pump, thumbs up, shrug, wave, laugh, bow, busted and thief lunge (results screens, emotes and NPCs).
+
+### Notes for later phases
+
+- Phase 2 (pizza): `anim.box` holds the box springs; the throw and lob recipes are in `recipes.js` (`releaseAt` marks when the box leaves the hand). Hide the box with `anim.box.visible = false` (and `anim.opts.carry = false`) while it's thrown.
+- Phase 5 (thieves, cops): build NPCs with `buildCastMember(entry)` and `new CharacterAnimator(rig, entry.anim)`. Feed it the same snapshot the courier gets (see the header of `animator.js`). Thieves and cops are separate meshes (about 50 draw calls each). Use the guide's rigid skinning before there are many of them.
+- Phase 7b (pedestrians, traffic): `pedestrianEntry(seed)`, `makeCar`, `makePoliceCar` and `makeBMX`. Crowds need the guide's instanced crowd path.
+- Phase 9: dust, sparks and speed trails are not in yet. The events they need (land, slide, wall kick, dash) are already sent.
+
 ## Fix: wall kicks and mantling feel
 
 Playtest feedback: wall kicks and mantles felt sticky and often did something else. The changes below are in `player.js`, with the numbers in `CONFIG.PLAYER`.
