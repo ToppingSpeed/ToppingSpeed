@@ -528,6 +528,13 @@ export class Rig {
         break;
     }
 
+    // Popping up onto a low lip: tuck the legs while the body catches up.
+    if (p.stepVisual < -0.25 && p.state !== PSTATE.SLIDE) {
+      t.legL = 1.4;
+      t.legR = 1.1;
+      t.lean = -15 * DEG;
+    }
+
     // Ease every joint towards its target.
     const k = 1 - Math.exp(-R.poseSmoothing * dt);
     const ps = this.pose;

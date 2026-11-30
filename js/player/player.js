@@ -35,6 +35,7 @@ export const PEVENT = Object.freeze({
   SLIDE: 'slide',
   VAULT: 'vault',
   MANTLE: 'mantle',
+  LEDGE_POP: 'ledgePop',    // popped up onto a low lip; value: height (m)
   LAND: 'land',             // value: impact speed (m/s)
   ROLL: 'roll',
   HARD_LANDING: 'hardLanding', // value: pizza condition lost
@@ -120,6 +121,12 @@ export class Player {
     this.hasLastKick = false;
     this.lastKickNx = 0;
     this.lastKickNz = 0;
+    this.kickLock = 0;           // s left when the stick can't pull you back to the wall
+    this.kickWait = 0;           // s left waiting for a wall just ahead before double jumping
+    this.kickWaitActive = false;
+    this.wallImpactTime = 99;    // s since you last ran or jumped into a wall
+    this.approachSpeed = 0;      // horizontal speed just before that impact
+    this.jumpQueued = false;     // Jump pressed during a mantle or vault
 
     // Slide, crouch, roll.
     this.slideWanted = false;
@@ -292,6 +299,9 @@ export class Player {
     this.jumpBuffer -= dt;
     this.wallTime += dt;
     this.rollArmTime += dt;
+    this.kickLock -= dt;
+    this.kickWait -= dt;
+    this.wallImpactTime += dt;
     if (this.stepVisual !== 0) {
       this.stepVisual *= Math.exp(-dt * 18);
       if (Math.abs(this.stepVisual) < 0.002) this.stepVisual = 0;
@@ -299,7 +309,11 @@ export class Player {
 
     // Inputs.
     this.jumpHeld = a.jump.held;
-    if (a.jump.pressed) this.jumpBuffer = P.jump.bufferTime;
+    if (a.jump.pressed) {
+      this.jumpBuffer = P.jump.bufferTime;
+      // Pressed mid-mantle or mid-vault: jump the moment it finishes.
+      if (this.state === PSTATE.MANTLE || this.state === PSTATE.VAULT) this.jumpQueued = true;
+    }
     if (a.jump.released) this.jumpCutPending = true;
     if (a.slide.pressed) {
       this.rollArmTime = 0;
@@ -480,6 +494,7 @@ export class Player {
     this.canDoubleJump = false;
     this.jumpBuffer = 0;
     this.jumpCutArmed = false;
+    this.kickWaitActive = false;
     this.doubleJumpTime = this.time;
     if (P.doubleJump.redirect && a.moveMag > 0.2) {
       const sp = this.hSpeed;
@@ -503,7 +518,7 @@ export class Player {
       return false;
     }
     // Can't kick the same wall direction twice in a row.
-    if (this.hasLastKick && nx * this.lastKickNx + nz * this.lastKickNz > Math.cos(K.sameWallAngle * DEG)) return false;
+    if (this.sameWallAsLastKick(nx, nz)) return false;
 
     const tx = -nz;
     const tz = nx;
@@ -519,11 +534,56 @@ export class Player {
     this.jumpCutArmed = false;
     this.coyote = 0;
     this.wallTime = 99;
+    this.wallImpactTime = 99;
     this.wallSlideTime = 0;
     this.wallSliding = false;
+    this.kickLock = K.controlLockTime;
+    this.kickWaitActive = false;
     this.yaw = headingOf(this.vx, this.vz);
     this.emit(PEVENT.WALL_KICK);
     return true;
+  }
+
+  // Would a kick off this wall normal be refused (same wall as last time)?
+  sameWallAsLastKick(nx, nz) {
+    return this.hasLastKick && nx * this.lastKickNx + nz * this.lastKickNz > Math.cos(P.wallKick.sameWallAngle * DEG);
+  }
+
+  // Is a kickable wall just ahead (Jump pressed a moment too early)?
+  wallAhead(a) {
+    const K = P.wallKick;
+    let dx;
+    let dz;
+    const sp = this.hSpeed;
+    if (sp > 2) {
+      dx = this.vx / sp;
+      dz = this.vz / sp;
+    } else if (a.moveMag > 0.3) {
+      dx = a.moveX;
+      dz = a.moveZ;
+    } else {
+      return false;
+    }
+    const s = this._sweep;
+    if (!this.world.sweepCircle(this.x, this.z, P.radius, dx, dz, K.lookAhead, this.y + K.minWallHeight, this.y + this.height, s)) return false;
+    return !this.sameWallAsLastKick(s.nx, s.nz);
+  }
+
+  // Pushing into a wall whose ledge is just out of mantle reach? Then Jump should
+  // take you up (double jump, then mantle), not kick you away from it.
+  wantsClimb(a) {
+    const K = P.wallKick;
+    const M = P.mantle;
+    if (a.moveMag < P.moveDeadInput) return false;
+    const w = this._wall;
+    if (!this.world.nearestWall(this.x, this.z, P.radius + K.reach, this.y + K.minWallHeight, this.y + this.height, w)) return false;
+    if (-(a.moveX * w.nx + a.moveZ * w.nz) < K.climbPush) return false;
+    const tx = w.px - w.nx * (P.radius + M.inset);
+    const tz = w.pz - w.nz * (P.radius + M.inset);
+    if (!this.world.groundAt(tx, tz, 0.05, this.y + M.maxHeight + K.climbExtra, this._probe)) return false;
+    const top = this._probe.height;
+    if (top - this.y <= M.maxHeight) return false; // already in mantle reach
+    return !this.world.overlapsColumn(tx, tz, P.radius * 0.9, top + 0.02, top + P.height);
   }
 
   // ---------- Air ----------
@@ -531,15 +591,29 @@ export class Player {
   updateAir(dt, a) {
     if (this.crouching || this.height < P.height) this.tryStand();
 
-    if (this.tryMantle(a)) {
+    if (this.tryLedge(a) && this.state === PSTATE.MANTLE) {
       this.updateMantle(dt);
       return;
     }
+    // (A ledge pop carries on through the air onto the ledge this same step.)
 
     if (this.jumpBuffer > 0) {
-      if (this.coyote > 0) this.groundJump();
-      else if (!this.tryWallKick() && this.canDoubleJump) this.doubleJump(a);
-      // Otherwise the press stays buffered for landing.
+      if (this.coyote > 0) {
+        this.groundJump();
+      } else if (this.canDoubleJump && this.wantsClimb(a)) {
+        this.doubleJump(a);
+      } else if (this.tryWallKick()) {
+        // kicked
+      } else if (!this.kickWaitActive && this.wallAhead(a)) {
+        // A wall is just ahead: hold the press briefly so it becomes a kick.
+        this.kickWaitActive = true;
+        this.kickWait = P.wallKick.waitTime;
+        this.jumpBuffer = P.wallKick.waitTime + dt * 2;
+      } else if (!this.kickWaitActive || this.kickWait <= 0) {
+        this.kickWaitActive = false;
+        if (this.canDoubleJump) this.doubleJump(a);
+        // Otherwise the press stays buffered for landing.
+      }
     }
 
     if (a.dash.pressed && this.airDashes > 0) {
@@ -587,7 +661,7 @@ export class Player {
     const speed = this.hSpeed;
     const cap = P.runSpeed;
     const allowed = speed > cap ? Math.max(cap, speed - P.airOverCapDecay * dt) : cap;
-    if (a.moveMag >= P.moveDeadInput) {
+    if (a.moveMag >= P.moveDeadInput && this.kickLock <= 0) {
       this.vx += a.moveX * a.moveMag * P.airAccel * dt;
       this.vz += a.moveZ * a.moveMag * P.airAccel * dt;
     }
@@ -601,6 +675,8 @@ export class Player {
   land() {
     const impact = this.impactSpeed;
     this.refreshAirMoves();
+    this.kickWaitActive = false;
+    this.kickLock = 0;
     this.hasLastKick = false;
     this.wallSlideTime = 0;
     this.wallSliding = false;
@@ -843,6 +919,7 @@ export class Player {
     this.moveDirX = dirX;
     this.moveDirZ = dirZ;
     this.moveSpeed = speed;
+    this.jumpQueued = false;
     this.setState(PSTATE.VAULT);
     this.emit(PEVENT.VAULT);
     return true;
@@ -869,30 +946,40 @@ export class Player {
       this.vy = this.grounded ? 0 : -2;
       if (this.grounded) this.setState(PSTATE.GROUND);
       else this.setState(PSTATE.AIR);
+      this.releaseQueuedJump();
     }
   }
 
   // ---------- Mantle ----------
 
-  tryMantle(a) {
+  // Grabs a ledge in front while airborne and moving into it. Tall ledges
+  // (mantle.minHeight to maxHeight above the feet) get the 0.35 s mantle; lower
+  // lips pop you straight up onto them. Either way you keep your speed.
+  tryLedge(a) {
     const M = P.mantle;
     const w = this._wall;
-    if (!this.world.nearestWall(this.x, this.z, P.radius + 0.15, this.y + P.airStepHeight, this.y + this.height, w)) return false;
+    if (!this.world.nearestWall(this.x, this.z, P.radius + M.reach, this.y + P.airStepHeight, this.y + this.height, w)) return false;
     const nx = w.nx;
     const nz = w.nz;
     const push = a.moveMag >= P.moveDeadInput ? -(a.moveX * nx + a.moveZ * nz) : 0;
     const into = -(this.vx * nx + this.vz * nz);
-    if (push < M.minPush && into < 1) return false;
+    const recent = this.wallImpactTime < M.recentImpact && into > -1;
+    if (push < M.minPush && into < 1 && !recent) return false;
 
     const tx = w.px - nx * (P.radius + M.inset);
     const tz = w.pz - nz * (P.radius + M.inset);
     if (!this.world.groundAt(tx, tz, 0.05, this.y + M.maxHeight + 0.01, this._probe)) return false;
     const top = this._probe.height;
     const rel = top - this.y;
-    if (rel < M.lowLedgeMin || rel > M.maxHeight) return false;
+    if (rel <= P.airStepHeight || rel > M.maxHeight) return false;
     if (this.world.overlapsColumn(tx, tz, P.radius * 0.9, top + 0.02, top + P.height)) return false;
-    this.mantleTime = rel >= M.minHeight ? M.time : M.lowLedgeTime;
 
+    // Leave at the speed you hit the wall with.
+    const approach = this.wallImpactTime < M.recentImpact ? Math.max(this.approachSpeed, this.hSpeed) : this.hSpeed;
+
+    if (rel < M.minHeight) return this.ledgePop(nx, nz, top, rel, approach);
+
+    this.mantleTime = M.time;
     this.moveFromX = this.x;
     this.moveFromY = this.y;
     this.moveFromZ = this.z;
@@ -901,14 +988,37 @@ export class Player {
     this.moveToZ = tz;
     this.moveDirX = -nx;
     this.moveDirZ = -nz;
-    this.moveSpeed = Math.max(M.exitMinSpeed, Math.min(this.hSpeed, P.runSpeed));
+    this.moveSpeed = clamp(approach, M.exitMinSpeed, P.sprint.topSpeed);
     this.vx = this.vy = this.vz = 0;
     this.yaw = headingOf(-nx, -nz);
     this.wallSliding = false;
     this.jumpBuffer = 0;
     this.jumpCutArmed = false;
+    this.jumpQueued = false;
+    this.kickWaitActive = false;
     this.setState(PSTATE.MANTLE);
     this.emit(PEVENT.MANTLE);
+    return true;
+  }
+
+  // Low lip: lift the feet onto it at once (the rig and camera smooth it out)
+  // and keep moving onto the ledge.
+  ledgePop(nx, nz, top, rel, approach) {
+    if (this.world.overlapsColumn(this.x, this.z, P.radius * 0.9, top + 0.02, top + this.height)) return false;
+    this.stepVisual -= rel;
+    this.y = top + 0.01;
+    const speed = clamp(approach, P.ledgePop.minSpeed, P.sprint.topSpeed);
+    const tx = -nz;
+    const tz = nx;
+    const along = this.vx * tx + this.vz * tz;
+    this.vx = -nx * speed + tx * along;
+    this.vz = -nz * speed + tz * along;
+    if (this.vy < 0) this.vy = 0;
+    this.wallSliding = false;
+    this.wallImpactTime = 99;
+    this.kickWaitActive = false;
+    this.yaw = headingOf(this.vx, this.vz);
+    this.emit(PEVENT.LEDGE_POP, rel);
     return true;
   }
 
@@ -942,7 +1052,15 @@ export class Player {
       this.hasLastKick = false;
       this.wallSlideTime = 0;
       this.setState(PSTATE.GROUND);
+      this.releaseQueuedJump();
     }
+  }
+
+  // A Jump pressed during a mantle or vault fires as soon as it ends.
+  releaseQueuedJump() {
+    if (!this.jumpQueued) return;
+    this.jumpQueued = false;
+    this.jumpBuffer = P.jump.bufferTime;
   }
 
   // ---------- Roll, stumble, splat ----------
@@ -1115,6 +1233,10 @@ export class Player {
         const dot = this.vx * c.nx + this.vz * c.nz;
         if (dot < 0) {
           if (preSpeed > 1 && -dot / preSpeed > P.sprint.wallHitDot) this.hitWallThisStep = true;
+          if (-dot > 1) {
+            this.wallImpactTime = 0;
+            this.approachSpeed = preSpeed;
+          }
           this.vx -= dot * c.nx;
           this.vz -= dot * c.nz;
         }

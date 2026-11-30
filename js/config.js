@@ -198,16 +198,21 @@ export const CONFIG = {
       pushSpeed: 9,
       upSpeed: 10,
       sameWallAngle: 20,     // can't kick a wall facing within this angle of the last one
-      reach: 0.2,            // m beyond the body that still counts as touching
-      graceTime: 0.1,        // s after leaving a wall that a kick still works
+      reach: 0.55,           // m beyond the body that still counts as touching
+      graceTime: 0.15,       // s after leaving a wall that a kick still works
       keepAlongWall: 0.5,    // fraction of speed along the wall that is kept
       minWallHeight: 0.6,    // wall must reach this far above your feet
+      controlLockTime: 0.2,  // s after a kick when the stick can't pull you back to the wall
+      waitTime: 0.15,        // Jump pressed just before reaching a wall waits this long for it
+      lookAhead: 1.2,        // m ahead that counts as "just before reaching a wall"
+      climbPush: 0.5,        // pushing into a wall this hard...
+      climbExtra: 1.6,       // ...with a ledge up to mantle height + this above: Jump goes up, not away
     },
 
     wallSlide: {
       maxFallSpeed: 4,
       maxTime: 1,
-      minPush: 0.5,          // stick into the wall
+      minPush: 0.75,         // stick firmly into the wall
     },
 
     stepHeight: 0.45,        // step up automatically
@@ -232,10 +237,16 @@ export const CONFIG = {
       time: 0.35,
       riseFraction: 0.6,     // first part of the mantle goes up, the rest goes forward
       inset: 0.2,            // m onto the ledge past your radius
+      reach: 0.3,            // m beyond the body: grab the ledge before bumping the wall
       minPush: 0.3,          // stick (or movement) into the wall
-      exitMinSpeed: 3,
-      lowLedgeMin: 0.25,     // in the air, lower lips (up to minHeight) get a quick climb instead
-      lowLedgeTime: 0.2,     // so you never hang against a wall at chest height
+      recentImpact: 0.2,     // s: hitting the wall this recently also counts as "into it"
+      exitMinSpeed: 3,       // you leave a mantle at the speed you hit the wall, at least this
+    },
+
+    // Lower lips in the air (above airStepHeight, below mantle.minHeight) pop you
+    // straight up onto them, keeping your speed: no animation, no lock.
+    ledgePop: {
+      minSpeed: 4,           // m/s onto the ledge, at least
     },
 
     roll: {

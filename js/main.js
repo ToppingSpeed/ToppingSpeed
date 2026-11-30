@@ -339,6 +339,7 @@ function onPlayerEvent(type, value) {
   } else if (type === PEVENT.HARD_LANDING) text = 'hard landing (pizza -' + value + ')';
   else if (type === PEVENT.SPLAT) text = 'SPLAT (pizza -' + value + ')';
   else if (type === PEVENT.WATER) text = 'water (heat -' + value + ')';
+  else if (type === PEVENT.LEDGE_POP) text = 'ledge pop ' + value.toFixed(1) + ' m';
   moveLog.push(game.simTime.toFixed(1) + ' s  ' + text);
   if (moveLog.length > CONFIG.DEBUG.moveLogLength) moveLog.shift();
 }

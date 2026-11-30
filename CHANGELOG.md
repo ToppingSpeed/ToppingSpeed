@@ -2,6 +2,19 @@
 
 Each build phase from SPEC.md adds an entry here, so a new chat knows what's done.
 
+## Fix: wall kicks and mantling feel
+
+Playtest feedback: wall kicks and mantles felt sticky and often did something else. The changes below are in `player.js`, with the numbers in `CONFIG.PLAYER`.
+
+- **Forgiving kick window:** a wall counts for a kick up to 0.55 m from your body (was 0.2 m), and for 0.15 s after you leave it. If you press Jump with a wall up to 1.2 m ahead, the press waits up to 0.15 s for you to reach it rather than spending your double jump (`wallKick.reach`, `graceTime`, `lookAhead`, `waitTime`).
+- **Climb assist:** if you're pushing into a wall whose ledge is just out of mantle reach (up to 4 m above your feet), Jump does the double jump up so you can mantle, not a kick away. Push away from the wall, or let go of the stick, to kick (`wallKick.climbPush`, `climbExtra`).
+- **Kick lock:** for 0.2 s after a kick, the stick can't pull you back towards the wall (`wallKick.controlLockTime`).
+- **Ledge pop:** in the air, lips between 0.2 m and 1.2 m above your feet pop you straight up onto them at full speed, with no animation lock. This replaces the earlier 0.2 s low-ledge climb. The courier tucks its legs while the body catches up (`ledgePop`).
+- **Mantles keep momentum:** a mantle remembers how fast you hit the wall and sends you on at that speed (3 m/s up to 15 m/s). It also grabs the ledge 0.3 m before you'd bump the wall, and a recent hit counts as pushing into it, so letting go of the stick on impact doesn't cancel it (`mantle.reach`, `recentImpact`, `exitMinSpeed`).
+- **Queued jump:** Jump pressed during a mantle or vault now fires the moment it ends.
+- **Firmer wall slide:** it needs the stick pushed more firmly into the wall (`wallSlide.minPush` 0.5 → 0.75), so brushing past a wall while falling doesn't slow you down.
+- New event `PEVENT.LEDGE_POP` (value: height popped).
+
 ## Fix: loading after updates
 
 - **Problem:** GitHub Pages lets browsers reuse files for 10 minutes. An iPad could mix old and new game files after an update (for example an old `touch.js` with a new `main.js`), and the game stopped before it started. `?v=2` didn't help, because it only refreshes the page, not the scripts.
