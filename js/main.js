@@ -205,7 +205,7 @@ function buildWorld() {
   player.on(onPlayerEvent);
   pizza = new Pizza(player, map.collision);
   pizza.setStops(map.pads, map.doors, map.targets);
-  pizzaView = new PizzaView(scene, pizza, rig);
+  pizzaView = new PizzaView(scene, pizza, rig, camera);
   pizza.on(onPizzaEvent);
   teleport(map.spawn);
   applyQuality(game.quality);

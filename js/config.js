@@ -329,6 +329,8 @@ export const CONFIG = {
       hoverSpin: 14,
       hoverBobHeight: 0.05,  // m (visual)
       hoverBobHz: 2,
+      viewScale: 1.3,        // the box in the air is drawn this much bigger (collisions unchanged)
+      viewTilt: 0.35,        // rad its top tips towards the camera, so it reads from afar
       maxTargetsPerThrow: 4, // bells, buttons, breakables (thieves from Phase 5)
     },
 
@@ -336,8 +338,13 @@ export const CONFIG = {
     bounce: {
       speed: 12,             // m/s upward
       perAirtime: 2,         // 3 with the Bouncy Box perk (Phase 6: pizza.extraBounces)
-      radius: 0.85,          // m from your centre to the box centre
+      radius: 0.95,          // m from your centre to the box centre
       below: 0.12,           // feet this far under the box top still count
+      // Landing assist (touch screens): falling towards the box from close by, you're
+      // drawn gently over it so a near miss still lands.
+      assistRadius: 2.4,     // m sideways from the box
+      assistHeight: 3,       // m above its top
+      assistAccel: 40,       // m/s² towards it
     },
 
     // Delivery throw and hand delivery.

@@ -111,10 +111,13 @@ export function makePickupPad(opts) {
   pulse.position.y = 0.1;
   group.add(pulse);
 
-  // A pizza box spinning over the pad.
+  // A pizza box spinning over the pad, tipped so its lid shows.
   const icon = new THREE.Group();
+  const tip = new THREE.Group();
+  tip.rotation.x = 0.5;
+  icon.add(tip);
   const box = buildPizzaBox();
-  icon.add(box.group);
+  tip.add(box.group);
   icon.scale.setScalar(S.padIconScale);
   icon.position.y = S.padIconHeight;
   group.add(icon);

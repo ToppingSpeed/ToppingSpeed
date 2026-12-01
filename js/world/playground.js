@@ -210,6 +210,7 @@ export function createPlayground(scene) {
   const pad = makePickupPad({ x: pp.x, y: 0, z: pp.z, label: 'Playground pad' });
   stops.push(pad);
   b.sign('PICK-UP PAD', 'Run over it to grab a pizza', pp.x + 4, 0, pp.z - 1.5, S, { width: 3.6 });
+  b.sign('PIZZA STEP', 'Throw, then jump on the box (about 4 m before it)', pp.x - 4, 0, pp.z - 9, S, { width: 4.4 });
   tp('Pick-up pad', pp.x, 0, pp.z + 5, N);
 
   const bl = PG.bell;

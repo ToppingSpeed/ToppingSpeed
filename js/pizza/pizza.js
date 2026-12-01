@@ -312,8 +312,24 @@ export class Pizza {
     if (this.bouncesThisAir >= B.perAirtime + this.extraBounces) return;
     const dx = p.x - this.x;
     const dz = p.z - this.z;
-    if (dx * dx + dz * dz > B.radius * B.radius) return;
+    const d2 = dx * dx + dz * dz;
     const top = this.y + T.halfHeight;
+    // Landing assist: falling on it from close by, where would you come down? If that
+    // misses the box, steer towards it (your speed is kept when you're on target).
+    if (p.vy < 0 && d2 < B.assistRadius * B.assistRadius && p.y > top - B.below && p.y < top + B.assistHeight) {
+      const h = Math.max(0, p.y - top);
+      const t = Math.max(dt, (Math.sqrt(p.vy * p.vy + 2 * PL.gravity * h) + p.vy) / PL.gravity);
+      const mx = dx + p.vx * t;
+      const mz = dz + p.vz * t;
+      const miss = Math.sqrt(mx * mx + mz * mz);
+      const aim = B.radius * 0.5;
+      if (miss > aim) {
+        const dv = Math.min(B.assistAccel * dt, (miss - aim) / t);
+        p.vx -= (mx / miss) * dv;
+        p.vz -= (mz / miss) * dv;
+      }
+    }
+    if (d2 > B.radius * B.radius) return;
     const next = p.y + (p.vy - PL.gravity * dt) * dt;
     if (p.y < top - B.below || next > top + 0.02) return;
 
@@ -999,21 +1015,28 @@ const _p = new THREE.Vector3();
 
 export class PizzaView {
   // rig: the courier's Rig (js/player/rig.js), for the box in the hands and the poses.
-  constructor(scene, pizza, rig) {
+  // camera: the box out in the world tips its top towards it, so it reads from afar.
+  constructor(scene, pizza, rig, camera) {
     this.scene = scene;
     this.pizza = pizza;
     this.rig = rig;
+    this.camera = camera || null;
     this.anim = rig.anim;
     this.disposables = [];
 
-    // The box out in the world (same model as the one in the hands).
+    // The box out in the world (same model as the one in the hands), drawn a little
+    // bigger so it's easy to spot and land on: holder (faces the camera) > tilt > spin.
     this.box = buildPizzaBox();
-    this.box.group.name = 'thrownPizza';
-    this.box.group.visible = false;
     this.box.group.traverse((o) => {
       if (o.isMesh && !o.userData.outline) o.castShadow = true;
     });
-    scene.add(this.box.group);
+    this.holder = new THREE.Group();
+    this.holder.name = 'thrownPizza';
+    this.holder.visible = false;
+    this.tilter = new THREE.Group();
+    this.holder.add(this.tilter);
+    this.tilter.add(this.box.group);
+    scene.add(this.holder);
     this.shadow = makeBlobShadow(S.worldBoxShadow);
     this.shadow.visible = false;
     scene.add(this.shadow);
@@ -1083,7 +1106,7 @@ export class PizzaView {
     switch (type) {
       case PZEVENT.PICKED_UP:
         a.catchBox();
-        this.box.group.visible = false;
+        this.holder.visible = false;
         break;
       case PZEVENT.THROW:
         a.playUpper('throw');
@@ -1116,7 +1139,7 @@ export class PizzaView {
         break;
       case PZEVENT.CATCH:
         a.catchBox();
-        this.box.group.visible = false;
+        this.holder.visible = false;
         break;
       case PZEVENT.BOUNCE:
         this.burst(z.x, z.y, z.z);
@@ -1150,7 +1173,7 @@ export class PizzaView {
     const out = z.isOut || z.state === PIZZA.HANDOFF;
 
     // The flying box.
-    const g = this.box.group;
+    const g = this.holder;
     g.visible = out;
     this.shadow.visible = out;
     if (out) {
@@ -1168,10 +1191,16 @@ export class PizzaView {
       if (z.state === PIZZA.HOVER) y += Math.sin(z.stateTime * Math.PI * 2 * T.hoverBobHz) * T.hoverBobHeight;
       g.position.set(x, y, zz);
       const spin = z.prevSpin + (z.spin - z.prevSpin) * alpha;
-      const tilt = z.state === PIZZA.OUT ? 0.12 : z.state === PIZZA.DROP ? 0.35 : z.state === PIZZA.LOB ? 0.18 : 0;
-      g.rotation.set(tilt * Math.sin(spin * 0.25), spin, tilt * Math.cos(spin * 0.25));
-      const s = z.state === PIZZA.HOVER ? 1 + 0.04 * Math.sin(z.stateTime * 18) : 1;
-      g.scale.set(s, 1, s);
+      // Tip the top towards the camera while it's in the air; flat on the ground.
+      const flying = z.state !== PIZZA.GROUND;
+      const cam = this.camera;
+      g.rotation.y = cam ? Math.atan2(cam.position.x - x, cam.position.z - zz) : 0;
+      const wobble = z.state === PIZZA.DROP ? 0.25 * Math.sin(spin * 0.7) : 0;
+      this.tilter.rotation.x = (flying ? T.viewTilt : 0) + wobble;
+      this.box.group.rotation.y = spin;
+      const pulse = z.state === PIZZA.HOVER ? 1 + 0.04 * Math.sin(z.stateTime * 18) : 1;
+      const big = flying ? T.viewScale : 1;
+      g.scale.set(big * pulse, big, big * pulse);
       const probe = this._probe;
       const ground = z.world.groundAt(x, zz, 0.05, y, probe) ? probe.height : y - 50;
       placeBlobShadow(this.shadow, x, ground, zz, Math.max(0, y - ground));
@@ -1226,7 +1255,7 @@ export class PizzaView {
   }
 
   dispose() {
-    this.scene.remove(this.box.group);
+    this.scene.remove(this.holder);
     this.scene.remove(this.shadow);
     this.scene.remove(this.dots);
     this.scene.remove(this.ring);

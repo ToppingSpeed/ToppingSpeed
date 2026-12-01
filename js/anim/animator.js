@@ -261,8 +261,8 @@ export class CharacterAnimator {
         this.box.lagY.v -= 0.4;
         break;
       case 'pizzaBounce':
-        this.jumpT = 0;
-        this.jumped = true;
+        // Feet hit the box: snap straight into the rising pose (a deliberate impact).
+        this.snapNext = true;
         this.addEnv('stretchY', 0.12, 0.14);
         this.react('determined', 0.6);
         break;
@@ -340,7 +340,10 @@ export class CharacterAnimator {
   playUpper(name) {
     const recipe = RECIPES[name];
     if (!recipe) return;
-    copyPose(this.upperStart, this.cur);
+    // Start from the arms as they're seen (hands IK'd onto the box), and let the
+    // overlap smoothing start there too, so nothing jumps when the IK lets go.
+    copyPose(this.upperStart, this.out);
+    for (const j in ARMS_MASK) this.cur[j] = this.out[j];
     this.upper = { name, recipe, t: 0 };
     this.cancelFidget();
     if (name === 'throw') this.react('focused', 0.5);
@@ -835,7 +838,7 @@ export class CharacterAnimator {
       a.shoulderFwdL += 4 * bob;
       a.shoulderFwdR += 4 * bob;
       blendMasked(B, B, a, this.aimW, UPPER_MASK);
-      if (standing > 0) blendMasked(B, B, a, this.aimW * standing, LOWER_MASK);
+      if (standing > 0) blendMasked(B, B, a, this.aimW * standing, LOB_LEG_MASK);
       B.spineTwist += this.lookYaw * 0.25 * this.aimW;     // the body follows the head round to the target
     }
 
@@ -852,7 +855,7 @@ export class CharacterAnimator {
       this.upperW = w;
       this.upperLegW = u.name === 'lobRelease' ? standing : 0;
       blendMasked(B, B, this.upperPose, w, UPPER_MASK);
-      if (this.upperLegW > 0) blendMasked(B, B, this.upperPose, w * this.upperLegW, LOWER_MASK);
+      if (this.upperLegW > 0) blendMasked(B, B, this.upperPose, w * this.upperLegW, LOB_LEG_MASK);
       if (w <= 0) this.upper = null;
     } else {
       this.upperW = 0;
@@ -1399,6 +1402,9 @@ export class CharacterAnimator {
 // Masks for the idle fidgets.
 const CHECK_MASK = { headDown: 1, headYaw: 1, headTilt: 1, chestTwist: 1, shoulderFwdL: 1, shoulderOutL: 1, shoulderTwistL: 1, elbowL: 1 };
 const SPIN_MASK = { headDown: 1, headTilt: 1, spineSide: 1, shoulderFwdL: 1, shoulderOutL: 1, shoulderTwistL: 1, elbowL: 1 };
+// Standing aim and lob: the hips dip and rise and the ankles roll; the foot IK bends
+// the knees, so the planted feet stay put.
+const LOB_LEG_MASK = { hipsY: 1, ankleUpL: 1, ankleUpR: 1 };
 const CATCH_MASK = { spineFwd: 0.6, shoulderFwdL: 1, shoulderOutL: 1, shoulderTwistL: 1, elbowL: 1,
   shoulderFwdR: 1, shoulderOutR: 1, shoulderTwistR: 1, elbowR: 1 };
 const STRETCH_MASK = { hipsY: 1, spineFwd: 1, spineSide: 1, chestFwd: 1, headDown: 1, headTilt: 1, ankleUpL: 1, ankleUpR: 1 };

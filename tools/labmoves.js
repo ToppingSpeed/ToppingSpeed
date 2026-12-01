@@ -381,13 +381,13 @@ export const MOVES = [
       if (s.t >= 0.25 && !s.jumped) { s.jumped = true; s.speed = 8; jump(s, emit); }
       once(s, 'a', s.t >= 0.45, () => emit('throwStart', 0));
       once(s, 'b', s.t >= 0.56, () => emit('throwRelease', 0));
-      if (s.state === 'air' && s.t >= 0.95 && !s.bounced) {
+      if (s.state === 'air' && s.t >= 0.78 && !s.bounced) {
         s.bounced = true;
         s.vy = 12;
         emit('pizzaBounce', 12);
       }
-      once(s, 'c', s.bounced && s.t >= 1.0, () => emit('catchReady', 0));
-      once(s, 'd', s.bounced && s.t >= 1.08, () => emit('catch', 0));
+      once(s, 'c', s.bounced && s.t >= 0.82, () => emit('catchReady', 0));
+      once(s, 'd', s.bounced && s.t >= 0.9, () => emit('catch', 0));
       if (s.state === 'air') { fly(s, dt); landed(s, emit); } else if (s.t > 0.25) ground(s, dt, 6);
       else ground(s, dt, 8);
       move(s, dt);
