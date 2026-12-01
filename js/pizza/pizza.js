@@ -108,6 +108,7 @@ export class Pizza {
     // Hooks for later phases.
     this.extraBounces = 0;   // Bouncy Box perk (Phase 6)
     this.allowThrow = true;  // Fragile orders: no throws or bounces (Phase 7b)
+    this.damageMul = 1;      // Fragile orders: condition damage x2 (Phase 7b)
 
     // World stops.
     this.pads = [];
@@ -281,6 +282,7 @@ export class Pizza {
 
   damage(amount) {
     if (!this.hasPizza || amount <= 0) return;
+    amount *= this.damageMul;
     this.condition = Math.max(0, this.condition - amount);
     this.emit(PZEVENT.DAMAGE, amount);
     if (this.condition <= 0) this.ruin('condition');
@@ -315,7 +317,7 @@ export class Pizza {
     const d2 = dx * dx + dz * dz;
     const top = this.y + T.halfHeight;
     // Landing assist: falling on it from close by, where would you come down? If that
-    // misses the box, steer towards it (your speed is kept when you're on target).
+    // misses the box, drift towards it (nothing changes when you're on target).
     if (p.vy < 0 && d2 < B.assistRadius * B.assistRadius && p.y > top - B.below && p.y < top + B.assistHeight) {
       const h = Math.max(0, p.y - top);
       const t = Math.max(dt, (Math.sqrt(p.vy * p.vy + 2 * PL.gravity * h) + p.vy) / PL.gravity);
@@ -324,9 +326,10 @@ export class Pizza {
       const miss = Math.sqrt(mx * mx + mz * mz);
       const aim = B.radius * 0.5;
       if (miss > aim) {
-        const dv = Math.min(B.assistAccel * dt, (miss - aim) / t);
-        p.vx -= (mx / miss) * dv;
-        p.vz -= (mz / miss) * dv;
+        // A gentle drift of position (the air speed cap would undo a push).
+        const step = Math.min(B.assistSpeed, (miss - aim) / t) * dt;
+        p.x -= (mx / miss) * step;
+        p.z -= (mz / miss) * step;
       }
     }
     if (d2 > B.radius * B.radius) return;
@@ -501,8 +504,9 @@ export class Pizza {
     const p = this.player;
     const dir = this.throwDirection(this._v);
     // Thrown in the air it aims down, so it hovers below your feet, ready to land on.
+    // From the ground it glides down to waist height, so a jump clears it.
     const inAir = !p.grounded;
-    const pitch = inAir ? T.airPitch * DEG : 0;
+    const pitch = inAir ? T.airPitch * DEG : Math.atan2(T.handHeight - T.groundHoverHeight, T.distance);
     this.placeAtHands(dir.x, dir.z, T.handHeight, T.handForward);
     const c = Math.cos(pitch);
     this.vx = dir.x * c * T.speed;

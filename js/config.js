@@ -314,6 +314,7 @@ export const CONFIG = {
       runBoost: 1.1,         // you run 10% faster while the box is out
       stickAim: 0.5,         // stick pushed this far: throw where it points; otherwise where you face
       handHeight: 1.25,      // m above the feet where the box leaves the hand
+      groundHoverHeight: 0.9,// thrown from the ground it glides down to this (waist height), easy to jump on
       handForward: 0.35,
       catchHeight: 1.2,      // m above the feet the box homes to
       catchRadius: 0.55,
@@ -340,11 +341,11 @@ export const CONFIG = {
       perAirtime: 2,         // 3 with the Bouncy Box perk (Phase 6: pizza.extraBounces)
       radius: 0.95,          // m from your centre to the box centre
       below: 0.12,           // feet this far under the box top still count
-      // Landing assist (touch screens): falling towards the box from close by, you're
-      // drawn gently over it so a near miss still lands.
+      // Landing assist (touch screens): falling towards the box from close by, you
+      // drift gently over it so a near miss still lands.
       assistRadius: 2.4,     // m sideways from the box
       assistHeight: 3,       // m above its top
-      assistAccel: 40,       // m/s² towards it
+      assistSpeed: 4,        // m/s of drift at most
     },
 
     // Delivery throw and hand delivery.
