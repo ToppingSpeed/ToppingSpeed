@@ -966,7 +966,7 @@ body.left-handed #error-badge {
 .pop {
   position: absolute;
   left: 0;
-  bottom: 0;
+  bottom: calc(var(--lane, 0) * 44px * var(--s));
   transform: translateX(-50%);
   white-space: nowrap;
   font-size: calc(30px * var(--s));

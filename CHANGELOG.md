@@ -2,6 +2,19 @@
 
 Each build phase from SPEC.md adds an entry here, so a new chat knows what's done.
 
+## Fix: Phase 2 playtest feedback
+
+- **Throws keep your momentum.** At a full sprint the box only landed about 12 m out. You ran past it while it hovered, then it took almost 3 s to chase you down.
+  - **Distance:** the box still flies for the same 0.625 s, but moving fast it goes further. It lands where you'll be 0.3 s after it starts hovering, so you can always catch it and jump on it. That's about 17 m at a full sprint (`throw.reachIn`, `throw.maxDistance` 26 m). Standing and running it's the spec's 10 m, as before.
+  - **Return:** the box flies back 20 m/s (30 m/s far away) faster than you're running, so it catches you at any speed.
+- **More leniency on the Pizza Step:**
+  - **Radius:** the bounce counts within 1.15 m of the box (was 0.95).
+  - **Late landings:** feet up to 0.35 m under its top still bounce (was 0.12).
+  - **Top of a jump:** you bounce while rising slowly (under 2 m/s), so a jump that only just reaches the box counts.
+  - **Landing assist:** reaches further (3.2 m, was 2.4) and drifts you up to 7 m/s (was 4).
+  - **Result:** the timing window for a running Pizza Step is about 0.37 s (was 0.3 s), and about 0.35 s at a sprint (was 0.1 s). In scripted tests, a double bounce in one airtime worked with 19 of 27 input timings (was 12).
+- **Pop-ups stack.** "PIZZA STEP!" and "−3 CONDITION" arrive together on every bounce and used to cover each other. Pop-ups that arrive together now take separate lanes (`hud.js`).
+
 ## Phase 2: The pizza
 
 **Status:** built. Test it on an iPad against the Phase 2 "Done when" list.
@@ -10,7 +23,7 @@ Each build phase from SPEC.md adds an entry here, so a new chat knows what's don
 
 - `js/pizza/pizza.js`: the pizza as a state machine (`none`, `carried`, `windup`, `out`, `hover`, `drop`, `return`, `lobWindup`, `lob`, `ground`, `handoff`), run in the fixed 60 Hz step. Every number is in `CONFIG.PIZZA`.
   - **Pick-up:** run over a pick-up pad at any speed. You get a fresh pizza (heat 100, condition 100) when you don't already have one.
-  - **Throw (tap Throw):** the box leaves the hand 110 ms into the throw (the guide's `throw` recipe), spins flat at 16 m/s for 10 m and hovers for 0.6 s. It then homes back at 20 m/s (30 m/s if you're over 25 m away) and catches with a squash. Thrown in the air it aims 20° down, so it hovers below your feet. If it hits a wall it drops for 0.3 s, then returns. You run 10% faster while it's out. There's a 0.4 s cooldown after a catch. It skims up slopes and over water.
+  - **Throw (tap Throw):** the box leaves the hand 110 ms into the throw (the guide's `throw` recipe), spins flat at 16 m/s for 10 m (further when you're moving fast; see the fix above) and hovers for 0.6 s. It then homes back at 20 m/s (30 m/s if you're over 25 m away) and catches with a squash. Thrown in the air it aims 20° down, so it hovers below your feet. If it hits a wall it drops for 0.3 s, then returns. You run 10% faster while it's out. There's a 0.4 s cooldown after a catch. It skims up slopes and over water.
   - **Pizza bounce:** land on the box while it's flying out or hovering. You launch at 12 m/s, your double jump and air dash come back, and it costs 3 condition ("PIZZA STEP!"). There's a maximum of 2 bounces per airtime, and the box then flies back to your hands.
   - **Targets:** bells, buttons and breakables register as `pizza.targets` (`{ x, y, z, radius, hit() }`). A flying box triggers each one once per throw. The playground has a test bell.
   - **Delivery throw:** within 30 m of a customer's door, with line of sight, the door outline glows, its delivery ring brightens and Throw turns into a green, glowing **DELIVER**.
@@ -58,7 +71,7 @@ Each build phase from SPEC.md adds an entry here, so a new chat knows what's don
 Each was found by scripted play-testing in a browser.
 
 - **Ground throws glide down to waist height** (0.9 m) over their 10 m (about 2°), instead of flying level at chest height. At 1.25 m the box top sat only 0.4 m under the jump's apex, and a Pizza Step needed near frame-perfect timing.
-- **Landing assist:** falling onto the box from within 2.4 m, you drift towards it (up to 4 m/s) if you'd otherwise just miss. Nothing changes when you're on target. A bounce counts within 0.95 m of the box centre. Together these give about 0.3 s of timing window for a running Pizza Step.
+- **Landing assist:** falling onto the box from close by, you drift towards it if you'd otherwise just miss. Nothing changes when you're on target. (Numbers in the fix above.)
 - **After a bounce the box flies straight back** (like a cap after a cap jump). A second bounce in the same airtime is a combo: bounce, throw again at the top, double jump, dash onto it.
 - **Recall:** tap Throw while the box is out to call it straight back.
 - **The returning box flies through walls** (it homes straight in), so it can't get stuck.

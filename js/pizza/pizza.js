@@ -100,6 +100,7 @@ export class Pizza {
     this.spin = 0;           // rad about Y (drawn), integrated here so it interpolates
     this.prevSpin = 0;
     this.travelled = 0;      // m flown out on this throw
+    this.outTime = 0;        // s it flies out for
     this.eta = 99;           // s until a returning box reaches your hands
     this.cooldown = 0;       // s until you can throw again after a catch
     this.throwId = 0;
@@ -310,7 +311,7 @@ export class Pizza {
   preStep(dt) {
     const p = this.player;
     if (this.state !== PIZZA.OUT && this.state !== PIZZA.HOVER) return;
-    if (!this.allowThrow || p.state !== PSTATE.AIR || p.vy > 0.5) return;
+    if (!this.allowThrow || p.state !== PSTATE.AIR || p.vy > B.maxRise) return;
     if (this.bouncesThisAir >= B.perAirtime + this.extraBounces) return;
     const dx = p.x - this.x;
     const dz = p.z - this.z;
@@ -318,7 +319,7 @@ export class Pizza {
     const top = this.y + T.halfHeight;
     // Landing assist: falling on it from close by, where would you come down? If that
     // misses the box, drift towards it (nothing changes when you're on target).
-    if (p.vy < 0 && d2 < B.assistRadius * B.assistRadius && p.y > top - B.below && p.y < top + B.assistHeight) {
+    if (p.vy < B.maxRise && d2 < B.assistRadius * B.assistRadius && p.y > top - B.below && p.y < top + B.assistHeight) {
       const h = Math.max(0, p.y - top);
       const t = Math.max(dt, (Math.sqrt(p.vy * p.vy + 2 * PL.gravity * h) + p.vy) / PL.gravity);
       const mx = dx + p.vx * t;
@@ -333,8 +334,10 @@ export class Pizza {
       }
     }
     if (d2 > B.radius * B.radius) return;
+    // Feet reach the top this step, or are a little under it (a late landing, or the
+    // top of a jump that only just reached it).
     const next = p.y + (p.vy - PL.gravity * dt) * dt;
-    if (p.y < top - B.below || next > top + 0.02) return;
+    if (p.y < top - B.below || Math.min(p.y, next) > top + 0.02) return;
 
     this.bouncesThisAir++;
     p.pizzaBounce(top, B.speed);
@@ -505,13 +508,20 @@ export class Pizza {
     const dir = this.throwDirection(this._v);
     // Thrown in the air it aims down, so it hovers below your feet, ready to land on.
     // From the ground it glides down to waist height, so a jump clears it.
+    // It carries your momentum: it always flies for the same time, but moving fast it
+    // goes further, to where you'll be a moment after it stops (reachIn), so you can
+    // always run it down and jump on it. Standing or running, that's the spec's 10 m.
     const inAir = !p.grounded;
-    const pitch = inAir ? T.airPitch * DEG : Math.atan2(T.handHeight - T.groundHoverHeight, T.distance);
+    const flight = T.distance / T.speed;
+    const along = Math.max(0, p.vx * dir.x + p.vz * dir.z) * (inAir ? 1 : T.runBoost);
+    const base = inAir ? T.distance * Math.cos(T.airPitch * DEG) : T.distance;
+    const reach = clamp(along * (flight + T.reachIn) - T.handForward, base, T.maxDistance);
     this.placeAtHands(dir.x, dir.z, T.handHeight, T.handForward);
-    const c = Math.cos(pitch);
-    this.vx = dir.x * c * T.speed;
-    this.vy = -Math.sin(pitch) * T.speed;
-    this.vz = dir.z * c * T.speed;
+    const h = reach / flight;
+    this.vy = inAir ? -T.speed * Math.sin(T.airPitch * DEG) : -(T.handHeight - T.groundHoverHeight) / flight;
+    this.vx = dir.x * h;
+    this.vz = dir.z * h;
+    this.outTime = flight;
     this.travelled = 0;
     this.setState(PIZZA.OUT);
     this.emit(PZEVENT.RELEASE, 'throw');
@@ -533,17 +543,16 @@ export class Pizza {
   }
 
   updateOut(dt) {
-    const remaining = T.distance - this.travelled;
-    const step = Math.min(T.speed * dt, remaining);
-    const frac = step / (T.speed * dt);
-    if (!this.flyMove(dt * frac)) {
+    // (stateTime already includes this step)
+    const fly = Math.min(dt, this.outTime - (this.stateTime - dt));
+    if (fly > 0 && !this.flyMove(fly)) {
       this.hitWall();
       return;
     }
-    this.travelled += step;
+    this.travelled += Math.sqrt(this.vx * this.vx + this.vy * this.vy + this.vz * this.vz) * Math.max(0, fly);
     this.spin += T.spin * dt;
     this.checkTargets();
-    if (this.travelled >= T.distance - 1e-6) {
+    if (this.stateTime >= this.outTime - 1e-6) {
       this.vx = this.vy = this.vz = 0;
       this.setState(PIZZA.HOVER);
       this.emit(PZEVENT.HOVER);
@@ -652,9 +661,10 @@ export class Pizza {
     const dy = cy - this.y;
     const dz = cz - this.z;
     const dist = Math.sqrt(dx * dx + dy * dy + dz * dz);
-    const speed = dist > T.farDistance ? T.returnSpeedFar : T.returnSpeed;
+    // Faster than you by returnSpeed, so it catches you even at a full sprint.
+    const speed = (dist > T.farDistance ? T.returnSpeedFar : T.returnSpeed) + p.hSpeed;
     this.spin += T.spin * dt;
-    this.eta = dist / speed;
+    this.eta = dist / (speed - p.hSpeed);
     const canCatch = this.playerCanCatch();
     if (canCatch && dist <= Math.max(T.catchRadius, speed * dt)) {
       this.catchBox();

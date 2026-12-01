@@ -18,10 +18,12 @@ let noteEl = null;
 let bigEl = null;
 let popsEl = null;
 const pops = [];
+const popTimes = [];
 let nextPop = 0;
 let bigTimer = null;
 
 const shown = { cond: -1, heat: -1, cls: '', note: '' };
+const POP_LANE_MS = 700;   // a pop-up keeps its lane this long
 
 const CRACKS =
   '<svg class="pz-cracks" viewBox="0 0 56 56" aria-hidden="true">' +
@@ -66,6 +68,7 @@ export function initHud(uiEl) {
     el.className = 'pop hidden';
     popsEl.appendChild(el);
     pops.push(el);
+    popTimes.push(-1e9);
   }
 }
 
@@ -127,10 +130,22 @@ export function showBigText(text, kind, ms) {
 }
 
 // Small text that rises and fades above the pizza status, e.g. "PIZZA STEP! +40".
+// Pop-ups that arrive together stack in lanes, so they never cover each other.
 export function showPop(text, kind) {
   if (!popsEl) return;
+  const now = performance.now();
+  const busy = [false, false, false, false];
+  for (let i = 0; i < pops.length; i++) {
+    const age = now - popTimes[i];
+    if (age < POP_LANE_MS) busy[Math.min(3, +pops[i].dataset.lane || 0)] = true;
+  }
+  let lane = busy.indexOf(false);
+  if (lane < 0) lane = 0;
   const el = pops[nextPop];
+  popTimes[nextPop] = now;
   nextPop = (nextPop + 1) % pops.length;
+  el.dataset.lane = String(lane);
+  el.style.setProperty('--lane', String(lane));
   el.textContent = text;
   el.className = 'pop ' + (kind || '');
   void el.offsetWidth;

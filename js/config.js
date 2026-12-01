@@ -301,12 +301,16 @@ export const CONFIG = {
 
     // Cappy-style throw (tap Throw).
     throw: {
-      speed: 16,             // m/s out
-      distance: 10,          // m out
+      speed: 16,             // m/s out, standing (faster when you are: it always flies for distance / speed s)
+      distance: 10,          // m out at least
+      // Momentum: moving fast, it flies further, landing where you'll be this long
+      // after it starts hovering (so you can always catch up and jump on it).
+      reachIn: 0.3,          // s into the hover
+      maxDistance: 26,       // m out at most
       airPitch: 20,          // deg down when thrown in the air (hovers ~1.5 m below your feet)
       releaseDelay: 0.11,    // s: the box leaves the hand 110 ms into the throw (recipe 'throw')
       hoverTime: 0.6,
-      returnSpeed: 20,
+      returnSpeed: 20,       // m/s faster than you (it catches you at any speed)
       returnSpeedFar: 30,    // when you're further than farDistance
       farDistance: 25,
       wallDropTime: 0.3,     // hits a wall: drops this long, then returns
@@ -339,13 +343,14 @@ export const CONFIG = {
     bounce: {
       speed: 12,             // m/s upward
       perAirtime: 2,         // 3 with the Bouncy Box perk (Phase 6: pizza.extraBounces)
-      radius: 0.95,          // m from your centre to the box centre
-      below: 0.12,           // feet this far under the box top still count
+      radius: 1.15,          // m from your centre to the box centre
+      below: 0.35,           // feet this far under the box top still count (a late landing)
+      maxRise: 2,            // m/s: rising slower than this (near the top of a jump) still bounces
       // Landing assist (touch screens): falling towards the box from close by, you
       // drift gently over it so a near miss still lands.
-      assistRadius: 2.4,     // m sideways from the box
-      assistHeight: 3,       // m above its top
-      assistSpeed: 4,        // m/s of drift at most
+      assistRadius: 3.2,     // m sideways from the box
+      assistHeight: 3.5,     // m above its top
+      assistSpeed: 7,        // m/s of drift at most
     },
 
     // Delivery throw and hand delivery.
