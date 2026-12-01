@@ -9,6 +9,7 @@ import { CONFIG } from '../config.js';
 import { RISE } from './collision.js';
 import { WorldBuilder } from './builder.js';
 import { gridMaterial } from './materials.js';
+import { makePickupPad, makeCustomerDoor, makeBell } from './objects.js';
 
 const PG = CONFIG.PLAYGROUND;
 const C = CONFIG.COLOURS;
@@ -198,12 +199,64 @@ export function createPlayground(scene) {
   b.sign('ROOFTOPS', 'Gaps from ' + PG.roofGaps[0] + ' to ' + PG.roofGaps[PG.roofGaps.length - 1] + ' m', 6, 0, -27, S);
   tp('Rooftops', 33, roofH, -35, E);
 
+  // ---------- Phase 2: the pizza ----------
+  // Pick-up pad just ahead of the spawn, a bell to throw the box through, and a
+  // delivery street south past the pool with two test customer doors.
+  b.defineMaterial('house', 0xf2d7b6);
+  b.defineMaterial('houseB', 0x8fb8de);
+  b.defineMaterial('roof', 0x6d597a);
+  const stops = [];
+  const pp = PG.padPosition;
+  const pad = makePickupPad({ x: pp.x, y: 0, z: pp.z, label: 'Playground pad' });
+  stops.push(pad);
+  b.sign('PICK-UP PAD', 'Run over it to grab a pizza', pp.x + 4, 0, pp.z - 1.5, S, { width: 3.6 });
+  tp('Pick-up pad', pp.x, 0, pp.z + 5, N);
+
+  const bl = PG.bell;
+  const bell = makeBell({ x: bl.x, y: 0, z: bl.z, yaw: W, height: bl.height, name: 'Test bell' });
+  stops.push(bell);
+  b.box(bl.x - 0.07, 0, bl.z - 0.97, bl.x + 0.07, bl.height + 1, bl.z - 0.83, null, { visible: false, tag: 'bell post' });
+  b.box(bl.x - 0.07, 0, bl.z + 0.83, bl.x + 0.07, bl.height + 1, bl.z + 0.97, null, { visible: false, tag: 'bell post' });
+  b.sign('BELL', 'Throw the pizza through it', bl.x + 1.6, 0, bl.z + 2.2, W, { width: 2.6 });
+
+  // House A: street door facing north.
+  const ha = PG.houseA;
+  b.box(ha.x0, 0, ha.z0, ha.x1, ha.height, ha.z1, 'house', { tag: 'house A' });
+  b.box(ha.x0 - 0.4, ha.height, ha.z0 - 0.4, ha.x1 + 0.4, ha.height + 0.4, ha.z1 + 0.4, 'roof', { tag: 'house A roof' });
+  const doorA = makeCustomerDoor({ x: (ha.x0 + ha.x1) / 2, y: 0, z: ha.z0, yaw: N, number: 12, name: 'No. 12 (street door)' });
+  stops.push(doorA);
+
+  // House B: door up on a porch.
+  const hb = PG.houseB;
+  b.box(hb.x0, 0, hb.z0, hb.x1, hb.height, hb.z1, 'houseB', { tag: 'house B' });
+  b.box(hb.x0 - 0.4, hb.height, hb.z0 - 0.4, hb.x1 + 0.4, hb.height + 0.4, hb.z1 + 0.4, 'roof', { tag: 'house B roof' });
+  b.box(hb.x0, 0, hb.z0 - hb.porchDepth, hb.x1, hb.porchHeight, hb.z0, 'concrete', { tag: 'house B porch' });
+  const doorB = makeCustomerDoor({
+    x: (hb.x0 + hb.x1) / 2, y: hb.porchHeight, z: hb.z0, yaw: N, number: '14A', colour: C.tomato,
+    matColour: C.basil, zoneOffset: 1.8, name: 'No. 14A (porch door)',
+  });
+  stops.push(doorB);
+  b.sign('DELIVERIES', 'Walk into the ring, or hold Throw to aim', 15, 0, 38, N, { width: 4.4 });
+  tp('Delivery street (out of range)', 10, 0, 8, S);
+  tp('Street door', 10, 0, 32, S);
+  tp('Porch door', 22, 0, 36, S);
+
   const built = b.build(scene);
+  for (const s of stops) scene.add(s.group);
   return {
     name: 'Parkour Playground',
     collision: built.collision,
     spawn: teleports[0],
     teleports,
-    dispose: built.dispose,
+    pads: [pad],
+    doors: [doorA, doorB],
+    targets: [bell],
+    dispose() {
+      for (const s of stops) {
+        scene.remove(s.group);
+        s.dispose();
+      }
+      built.dispose();
+    },
   };
 }

@@ -352,7 +352,80 @@ export const MOVES = [
       move(s, dt);
     },
   },
+
+  // ── Pizza (Phase 2): the same events pizza.js sends the animator in game ──
+  {
+    id: 'pizzaThrowRun', name: 'Pizza throw (running) + catch', dur: 2.4,
+    step(s, dt, emit) {
+      ground(s, dt, 7);
+      move(s, dt);
+      once(s, 'a', s.t >= 0.5, () => emit('throwStart', 0));
+      once(s, 'b', s.t >= 0.61, () => emit('throwRelease', 0));     // leaves the hand 110 ms in
+      once(s, 'c', s.t >= 1.6, () => emit('catchReady', 0));        // 100 ms before it arrives
+      once(s, 'd', s.t >= 1.7, () => emit('catch', 0));
+    },
+  },
+  {
+    id: 'pizzaThrowStand', name: 'Pizza throw (standing) + catch', dur: 2.4,
+    step(s, dt, emit) {
+      ground(s, dt, 0);
+      once(s, 'a', s.t >= 0.5, () => emit('throwStart', 0));
+      once(s, 'b', s.t >= 0.61, () => emit('throwRelease', 0));
+      once(s, 'c', s.t >= 1.6, () => emit('catchReady', 0));
+      once(s, 'd', s.t >= 1.7, () => emit('catch', 0));
+    },
+  },
+  {
+    id: 'pizzaThrowAir', name: 'Pizza throw (in the air) + bounce', dur: 2.6,
+    step(s, dt, emit) {
+      if (s.t >= 0.25 && !s.jumped) { s.jumped = true; s.speed = 8; jump(s, emit); }
+      once(s, 'a', s.t >= 0.45, () => emit('throwStart', 0));
+      once(s, 'b', s.t >= 0.56, () => emit('throwRelease', 0));
+      if (s.state === 'air' && s.t >= 0.95 && !s.bounced) {
+        s.bounced = true;
+        s.vy = 12;
+        emit('pizzaBounce', 12);
+      }
+      once(s, 'c', s.bounced && s.t >= 1.0, () => emit('catchReady', 0));
+      once(s, 'd', s.bounced && s.t >= 1.08, () => emit('catch', 0));
+      if (s.state === 'air') { fly(s, dt); landed(s, emit); } else if (s.t > 0.25) ground(s, dt, 6);
+      else ground(s, dt, 8);
+      move(s, dt);
+    },
+  },
+  {
+    id: 'deliveryStand', name: 'Delivery throw (aim, lob)', dur: 2.8,
+    step(s, dt, emit) {
+      ground(s, dt, 0);
+      once(s, 'a', s.t >= 0.3, () => emit('aimStart', 0));
+      once(s, 'b', s.t >= 1.6, () => emit('lob', 0));
+      once(s, 'c', s.t >= 1.69, () => emit('lobLetGo', 0));          // leaves the hands 90 ms in
+      once(s, 'd', s.t >= 2.1, () => emit('delivered', 0));
+      once(s, 'e', s.t >= 2.7, () => emit('catch', 0));               // next pizza, for the loop
+    },
+  },
+  {
+    id: 'deliveryRun', name: 'Delivery throw (running)', dur: 2.6,
+    step(s, dt, emit) {
+      ground(s, dt, 5);
+      move(s, dt);
+      once(s, 'a', s.t >= 0.3, () => emit('aimStart', 0));
+      once(s, 'b', s.t >= 1.4, () => emit('lob', 0));
+      once(s, 'c', s.t >= 1.49, () => emit('lobLetGo', 0));
+      once(s, 'd', s.t >= 1.9, () => emit('delivered', 0));
+      once(s, 'e', s.t >= 2.5, () => emit('catch', 0));
+    },
+  },
 ];
+
+// Runs fn the first time cond is true for this move run.
+function once(s, key, cond, fn) {
+  if (!cond) return;
+  if (!s.done) s.done = {};
+  if (s.done[key]) return;
+  s.done[key] = true;
+  fn();
+}
 
 export function makeMoveState() {
   return { t: 0, x: 0, y: 0, z: 0, yaw: FACE_Z, speed: 0, vy: 0, state: 'ground', groundY: 0, stepVisual: 0,

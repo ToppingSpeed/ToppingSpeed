@@ -10,7 +10,7 @@ import { platform, initPlatform, requestWakeLock } from './platform.js';
 import {
   input, initTouch, setTouchScale, setTouchEnabled, resetTouch, onThreeFingerTap,
   forEachTouch, setShowTouchMarkers, getShowTouchMarkers, setButtonsVisible,
-  setButtonFlag, getActivePreset,
+  setButtonFlag, setButtonLabel, getActivePreset,
 } from './input/touch.js';
 import { actions, readStick, consumeActions, setCameraYaw, releaseAllActions } from './input/actions.js';
 import { initAudio, suspendAudio, resumeAudio, audioStatus, playTestBeep } from './audio/sfx.js';
@@ -19,6 +19,8 @@ import { createPlayground } from './world/playground.js';
 import { Player, PSTATE, PEVENT } from './player/player.js';
 import { CameraController } from './player/camera.js';
 import { Rig } from './player/rig.js';
+import { Pizza, PizzaView, PZEVENT } from './pizza/pizza.js';
+import { initHud, setHudVisible, updateHud, showBigText, showPop } from './ui/hud.js';
 import { initFps, setFpsVisible, isFpsVisible, countFrame, resetFps, frameStats } from './ui/fps.js';
 import {
   initErrorCapture, initDebugPanel, addSection, toggleDebug, tickDebug, logError,
@@ -88,6 +90,7 @@ const states = {
     enter() {
       setTouchEnabled(true);
       setButtonsVisible(true);
+      setHudVisible(true);
     },
     exit() {
       setTouchEnabled(false);
@@ -102,7 +105,9 @@ const states = {
         return;
       }
       readStick(input.move);
+      pizza.preStep(dt);              // pizza bounce: before the player moves
       player.update(dt, actions);
+      pizza.update(dt, actions);
       consumeActions();
       game.simTime += dt;
     },
@@ -111,6 +116,12 @@ const states = {
       setButtonFlag('slide', 'ring', player.rollWarning);
       const dashReady = player.state === PSTATE.AIR ? player.airDashes > 0 : player.dashCooldown <= 0 || player.state === PSTATE.DASH;
       setButtonFlag('dash', 'cooldown', !dashReady);
+      // Throw becomes Deliver near a customer's door.
+      const deliver = pizza.deliverMode || pizza.aiming;
+      setButtonLabel('throw', deliver ? 'DELIVER' : 'THROW');
+      setButtonFlag('throw', 'deliver', deliver);
+      setButtonFlag('throw', 'cooldown', !pizza.throwReady && !pizza.aiming);
+      updateHud(pizza);
     },
   },
 
@@ -165,6 +176,8 @@ let map = null;
 let player = null;
 let rig = null;
 let camCtrl = null;
+let pizza = null;
+let pizzaView = null;
 const focus = new THREE.Vector3();
 
 function createRenderer() {
@@ -190,6 +203,10 @@ function buildWorld() {
   camCtrl.setWorld(map.collision);
   rig = new Rig(scene, player);
   player.on(onPlayerEvent);
+  pizza = new Pizza(player, map.collision);
+  pizza.setStops(map.pads, map.doors, map.targets);
+  pizzaView = new PizzaView(scene, pizza, rig);
+  pizza.on(onPizzaEvent);
   teleport(map.spawn);
   applyQuality(game.quality);
   renderPlayer(1, 0);
@@ -215,6 +232,8 @@ function renderPlayer(alpha, frameDt) {
   const z = player.prevZ + (player.z - player.prevZ) * alpha;
   const yaw = lerpAngle(player.prevYaw, player.yaw, alpha);
   rig.update(frameDt, x, y, z, yaw);
+  pizzaView.update(frameDt, alpha);
+  camCtrl.setAim(pizza.aiming, pizza.aimYaw);
   camCtrl.update(frameDt, x, y, z, player);
   setCameraYaw(camCtrl.yaw);
   focus.set(x, y, z);
@@ -340,6 +359,68 @@ function onPlayerEvent(type, value) {
   else if (type === PEVENT.SPLAT) text = 'SPLAT (pizza -' + value + ')';
   else if (type === PEVENT.WATER) text = 'water (heat -' + value + ')';
   else if (type === PEVENT.LEDGE_POP) text = 'ledge pop ' + value.toFixed(1) + ' m';
+  else if (type === PEVENT.WALL_HIT) {
+    if (value < CONFIG.PIZZA.wallSlamSpeed) return; // only log slams
+    text = 'wall slam ' + value.toFixed(1) + ' m/s';
+  } else if (type === PEVENT.PIZZA_BOUNCE) text = 'pizza bounce';
+  moveLog.push(game.simTime.toFixed(1) + ' s  ' + text);
+  if (moveLog.length > CONFIG.DEBUG.moveLogLength) moveLog.shift();
+}
+
+// ---------- Pizza events: HUD messages and the debug log ----------
+
+function onPizzaEvent(type, value) {
+  let text = null;
+  switch (type) {
+    case PZEVENT.PICKED_UP:
+      showPop('GOT THE PIZZA!', 'good');
+      text = 'picked up a pizza';
+      break;
+    case PZEVENT.BOUNCE:
+      showPop('PIZZA STEP!', 'good');
+      text = 'Pizza Step (' + value + ' this jump)';
+      break;
+    case PZEVENT.TARGET:
+      showPop('DING!', 'good');
+      text = 'hit ' + (value && value.name ? value.name : 'a target');
+      break;
+    case PZEVENT.DAMAGE:
+      showPop('-' + value + ' CONDITION', 'bad');
+      text = 'pizza condition -' + value;
+      break;
+    case PZEVENT.SOGGY:
+      showPop('SOGGY! -' + value + ' HEAT', 'bad');
+      text = 'soggy pizza, heat -' + value;
+      break;
+    case PZEVENT.MISSED:
+      showPop('MISSED! GRAB IT', 'bad');
+      text = 'delivery throw missed';
+      break;
+    case PZEVENT.DELIVERED: {
+      showBigText('DELIVERED!', 'good', 1500);
+      if (value.method === 'throw') {
+        showPop(value.metres.toFixed(1) + ' m THROW  +' + value.style + (value.bonus ? '  (x1.5)' : ''), 'good');
+        text = 'delivered: ' + value.metres.toFixed(1) + ' m throw, style ' + value.style + (value.midAir ? ', mid-air' : '') + (value.afterKick ? ', after a wall kick' : '');
+      } else {
+        showPop('HAND DELIVERY', 'good');
+        text = 'delivered by hand';
+      }
+      break;
+    }
+    case PZEVENT.RUINED:
+      showBigText(value === 'heat' ? 'PIZZA WENT COLD!' : 'PIZZA RUINED!', 'bad', 1800);
+      text = 'pizza ruined (' + value + ')';
+      break;
+    case PZEVENT.WALL:
+      text = 'thrown box hit a wall';
+      break;
+    case PZEVENT.RECALL:
+      text = 'pizza recalled';
+      break;
+    default:
+      return;
+  }
+  if (!text) return;
   moveLog.push(game.simTime.toFixed(1) + ' s  ' + text);
   if (moveLog.length > CONFIG.DEBUG.moveLogLength) moveLog.shift();
 }
@@ -437,6 +518,24 @@ function buildDebugPanel() {
     .row('Moves left', () => (player ? 'double jump ' + (player.canDoubleJump ? 'yes' : 'no') + ', air dash ' + player.airDashes + ', dash cooldown ' + Math.max(0, player.dashCooldown).toFixed(1) : '-'))
     .row('Recent moves', () => (moveLog.length ? moveLog.slice().reverse().join('\n') : 'none yet'));
 
+  addSection('Pizza')
+    .row('State', () => (pizza ? pizza.state + (pizza.aiming ? ' (aiming)' : '') + ' for ' + pizza.stateTime.toFixed(1) + ' s' : '-'))
+    .row('Heat', () => (pizza && pizza.hasPizza ? pizza.heat.toFixed(1) : '-'))
+    .row('Condition', () => (pizza && pizza.hasPizza ? pizza.condition.toFixed(0) : '-'))
+    .row('Bounces', () => (pizza ? pizza.bouncesThisAir + ' this jump (max ' + (CONFIG.PIZZA.bounce.perAirtime + pizza.extraBounces) + ')' : '-'))
+    .row('Door', () => (pizza && pizza.targetDoor ? pizza.targetDoor.name + (pizza.deliverMode ? ': Deliver' : '') : 'none in range'))
+    .row('Delivered', () => {
+      if (!pizza) return '-';
+      const r = pizza.lastResult;
+      return pizza.deliveries + (r ? '  (last: ' + (r.method === 'throw' ? r.metres.toFixed(1) + ' m throw, style ' + r.style : 'by hand') + ')' : '');
+    });
+  addSection('Pizza tools').buttons([
+    { label: 'New pizza', onTap: () => pizza && pizza.give(null) },
+    { label: 'Remove pizza', onTap: () => pizza && pizza.clear() },
+    { label: 'Heat -25', onTap: () => pizza && pizza.hasPizza && pizza.soggy(25) },
+    { label: 'Condition -25', onTap: () => pizza && pizza.damage(25) },
+  ]);
+
   teleportSection = addSection('Teleport');
 
   addSection('Controls').buttons([
@@ -480,6 +579,7 @@ function buildDebugPanel() {
     })
     .row('Buttons held', () => {
       const held = ['jump', 'dash', 'slide', 'throw', 'tool1', 'tool2'].filter((id) => actions[id].held);
+      if (actions.throw.held && (actions.throw.dragX || actions.throw.dragY)) held.push('(throw slid ' + Math.round(actions.throw.dragX) + ', ' + Math.round(actions.throw.dragY) + ')');
       return held.length ? held.join(', ') : 'none';
     })
     .row('Camera drag', () => (input.look.active ? 'dragging, ' : '') + 'total x ' + Math.round(input.look.totalX) + ', y ' + Math.round(input.look.totalY));
@@ -526,6 +626,7 @@ function boot() {
   createRenderer();
   initFps(document.getElementById('fps'));
   initTouch(document.getElementById('touch-layer'), document.getElementById('ui'));
+  initHud(document.getElementById('ui'));
   initAudio();
   buildDebugPanel();
   onThreeFingerTap(toggleDebug);
@@ -550,6 +651,7 @@ function boot() {
   window.ToppingSpeed = {
     CONFIG, STATE, game, input, actions, platform, settings, setState, setSetting,
     get player() { return player; },
+    get pizza() { return pizza; },
     get map() { return map; },
     teleport: (i) => teleport(map.teleports[i]),
     three: { THREE, get renderer() { return renderer; }, get scene() { return scene; }, get camera() { return camera; } },

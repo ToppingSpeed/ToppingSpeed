@@ -270,6 +270,11 @@ function resetSim() {
     a.endFlip();
     a.squashEnv.length = 0;
     a.fidget = null;
+    a.upper = null;          // pizza actions (Phase 2)
+    a.aimOn = false;
+    a.aimRaw = 0;
+    a.catchOn = false;
+    a.catchRaw = 0;
   }
   if (lab.mode === 'move') {
     lab.move = MOVES.find((m) => m.id === lab.moveId) || MOVES[0];

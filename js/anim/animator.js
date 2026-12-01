@@ -1238,9 +1238,30 @@ export class CharacterAnimator {
     }
     if (this.mode === 'water') T.y += 0.12;                         // keep it out of the water!
 
+    // Pizza actions: the box stays in the throwing hand through the wind-up, and
+    // between both hands while aiming and lobbing.
+    const u = this.upper;
+    const throwGrip = u && u.name === 'throw' ? this.upperW : 0;
+    const lobGrip = Math.max(this.aimW, u && u.name === 'lobRelease' ? this.upperW : 0);
+    if (throwGrip > 0) {
+      _v.copy(this.handTip);
+      _v.y += 0.034;
+      T.lerp(_v, throwGrip);
+    }
+    if (lobGrip > 0) {
+      rig.shoulderL.updateMatrix();
+      rig.elbowL.updateMatrix();
+      rig.wristL.updateMatrix();
+      _m.multiplyMatrices(rig.shoulderL.matrix, rig.elbowL.matrix).multiply(rig.wristL.matrix);
+      this.handTipL.set(0, -D.handLen - 0.01, 0).applyMatrix4(_m);
+      _v.copy(this.handTip).add(this.handTipL).multiplyScalar(0.5);
+      T.lerp(_v, lobGrip);
+    }
+    const grip = Math.max(throwGrip, lobGrip);
+
     // Damp towards the target, then springs make it lag and wobble with the body.
     const k = 1 - Math.exp(-14 * dt);
-    box.pos.lerp(T, ww > 0.98 ? 1 - Math.exp(-30 * dt) : k);
+    box.pos.lerp(T, ww > 0.98 || grip > 0.5 ? 1 - Math.exp(-30 * dt) : k);
     const acc = this.accel;
     springBouncy(box.lagZ, clamp(-acc.z * 0.004, -0.06, 0.06), 3, 0.45, dt);
     springBouncy(box.lagY, clamp(-acc.y * 0.002, -0.05, 0.05), 3, 0.45, dt);
@@ -1260,8 +1281,17 @@ export class CharacterAnimator {
     if (box.lid.x > 1.1) box.lid.x = 1.1;
     rig.box.lid.rotation.x = -box.lid.x;
 
-    // Two-hand carry: hands IK'd onto the box edges.
-    const lw = this.lowW;
+    // Catch squash: 1.2 / 0.8, then a spring back to 1.
+    springBouncy(box.squash, 0, 6, 0.4, dt);
+    const sq = box.squash.x;
+    if (Math.abs(sq) < 1e-4 && Math.abs(box.squash.v) < 1e-3) {
+      box.squash.x = 0;
+      box.squash.v = 0;
+    }
+    rig.box.group.scale.set(1 + sq, 1 - sq, 1 + sq);
+
+    // Two-hand carry: hands IK'd onto the box edges (not while an action has the arms).
+    const lw = this.lowW * (1 - this.upperW) * (1 - this.aimW) * (1 - this.catchW);
     if (lw > 0.001) {
       rig.boxAnchor.updateMatrix();
       for (let s = 0; s < 2; s++) {

@@ -427,7 +427,7 @@ export const CONFIG = {
     aimDistance: 3,
     aimFov: 60,
     aimShoulder: 0.65,       // m to the right of the player
-    aimHeight: 1.65,         // above the feet
+    aimShoulderHeight: 1.65, // above the feet
     aimPitch: 14,            // deg, looking down a little at the arc
     aimBlendRate: 10,        // 1/s in and out of aim mode
     aimYawRate: 14,          // 1/s turning to face the aim point
@@ -515,6 +515,13 @@ export const CONFIG = {
     slideHillHeight: 10,
     slideHillLength: 40,
     pool: { width: 16, length: 12, waterLevel: -0.4, depth: 2.5, boardHeight: 3 },
+    // Phase 2: the pizza stops.
+    padPosition: { x: 0, z: 0 },
+    bell: { x: 9, z: 2, height: 1.4 },
+    // Delivery street, south past the pool: a house with a street door, and one with
+    // its door up on a porch (throw it up there).
+    houseA: { x0: 4, x1: 12, z0: 46, z1: 52, height: 4.5 },
+    houseB: { x0: 18, x1: 26, z0: 48, z1: 54, height: 7, porchDepth: 4, porchHeight: 3 },
   },
 
   // Interface scale and screen rules.
