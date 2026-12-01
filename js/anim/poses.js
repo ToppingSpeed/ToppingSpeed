@@ -60,10 +60,12 @@ export const POSES = {
   // ── throwing & catching (upper body; right-handed) ──
   throwWindup:  { chestTwist: 40, spineTwist: 10, headYaw: -32,
                   shoulderFwdR: 60, shoulderOutR: -25, elbowR: 100, shoulderFwdL: 25, shoulderOutL: 30, elbowL: 35 },
+  // (release and follow-through right arms retuned for the XZY shoulders: with the guide's
+  //  out 70 / 95 the arm swung out behind the courier; this points it forward, then right)
   throwRelease: { chestTwist: -35, spineTwist: -10, headYaw: 28,
-                  shoulderFwdR: 85, shoulderOutR: 70, elbowR: 10, shoulderFwdL: -15, shoulderOutL: 25, elbowL: 30 },
+                  shoulderFwdR: 90, shoulderOutR: -25, elbowR: 10, shoulderFwdL: -15, shoulderOutL: 25, elbowL: 30 },
   throwFollow:  { chestTwist: -50, spineTwist: -12, headYaw: 38,
-                  shoulderFwdR: 60, shoulderOutR: 95, elbowR: 20, shoulderFwdL: -25, elbowL: 35 },
+                  shoulderFwdR: 78, shoulderOutR: -5, elbowR: 20, shoulderFwdL: -25, elbowL: 35 },
   lobWindup:    { hipsY: -0.08, spineFwd: 15, hipFwdL: 15, kneeL: 25, ankleUpL: 10, hipFwdR: 15, kneeR: 25, ankleUpR: 10,
                   shoulderFwdL: -35, elbowL: 15, shoulderFwdR: -35, elbowR: 15 },
   lobRelease:   { hipsY: 0.03, spineFwd: -8, headDown: -15, ankleUpL: -20, ankleUpR: -20,

@@ -2,6 +2,103 @@
 
 Each build phase from SPEC.md adds an entry here, so a new chat knows what's done.
 
+## Phase 2: The pizza
+
+**Status:** built. Test it on an iPad against the Phase 2 "Done when" list.
+
+### What works
+
+- `js/pizza/pizza.js`: the pizza as a state machine (`none`, `carried`, `windup`, `out`, `hover`, `drop`, `return`, `lobWindup`, `lob`, `ground`, `handoff`), run in the fixed 60 Hz step. Every number is in `CONFIG.PIZZA`.
+  - **Pick-up:** run over a pick-up pad at any speed. You get a fresh pizza (heat 100, condition 100) when you don't already have one.
+  - **Throw (tap Throw):** the box leaves the hand 110 ms into the throw (the guide's `throw` recipe), spins flat at 16 m/s for 10 m and hovers for 0.6 s. It then homes back at 20 m/s (30 m/s if you're over 25 m away) and catches with a squash. Thrown in the air it aims 20° down, so it hovers below your feet. If it hits a wall it drops for 0.3 s, then returns. You run 10% faster while it's out. There's a 0.4 s cooldown after a catch. It skims up slopes and over water.
+  - **Pizza bounce:** land on the box while it's flying out or hovering. You launch at 12 m/s, your double jump and air dash come back, and it costs 3 condition ("PIZZA STEP!"). There's a maximum of 2 bounces per airtime, and the box then flies back to your hands.
+  - **Targets:** bells, buttons and breakables register as `pizza.targets` (`{ x, y, z, radius, hit() }`). A flying box triggers each one once per throw. The playground has a test bell.
+  - **Delivery throw:** within 30 m of a customer's door, with line of sight, the door outline glows, its delivery ring brightens and Throw turns into a green, glowing **DELIVER**.
+    - **Aim:** hold it to aim. The camera goes over the shoulder (3 m, FOV 60°), the courier holds the lob wind-up and turns to the target, and a dotted arc and landing ring show where it'll land. The ring turns green when the lob will deliver. Slide your thumb to aim: up is further, sideways is across.
+    - **Lob:** let go and the box lobs along the arc (it leaves the hands 90 ms into `lobRelease`). Landing in, or dropping into, the 2.5 m zone completes the delivery. Style is metres thrown × 5, ×1.5 if thrown mid-air or within 0.6 s of a wall kick.
+    - **Miss:** a miss lies on the ground. Run over it to grab it, or after 3 s it flies back with −10 condition.
+  - **Hand delivery:** walk or run into the zone under 12 m/s. The customer takes it in 0.3 s, the door swings open and the ring flashes green.
+  - **Heat and condition:**
+    - **Heat:** drops 1.2 per second while you have a pizza, and falling in water costs 30 (thrown boxes too).
+    - **Condition:** a hard landing costs 10, a splat 35, a wall slam above 12 m/s 5, and each bounce 3. Damage only counts while it's in your hands.
+    - **Zero:** either reaching 0 shows "PIZZA RUINED!" or "PIZZA WENT COLD!" and the pizza is gone. Phase 4 makes this a strike.
+  - Events for later phases: `pizza.on((type, value) => ...)`, see `PZEVENT`.
+- `PizzaView` (same file) draws it:
+  - **Thrown box:** the box out in the world, with a blob shadow. It's drawn 1.3× bigger and tipped towards the camera so it reads from 10 m; collisions are unchanged.
+  - **Aim preview:** the arc dots (one `InstancedMesh`) and the landing ring.
+  - **Bounces:** a placeholder ring burst on each bounce.
+  - **Courier:** it drives the throw, lob, aim and catch animations.
+- **Courier animation** (`js/anim/animator.js`), following the guide's action table:
+  - `setHolding(on)`: while the box is out, the carry blends to locomotion arms over 0.15 s, and back on a catch or pick-up.
+  - `playUpper('throw' | 'lobRelease')`: an upper-body recipe layer. The legs keep running; standing still, the lob also dips the hips and rises onto the toes.
+  - `setAim(on, point)`: holds `lobWindup` with a 1 Hz bob, the head and body turning to the aim point.
+  - `setCatchReady(on)` and `catchBox()`: the `catch` pose 100 ms before the box arrives, then the box squashes 1.2 / 0.8 and springs back while the arms dip.
+  - The box rides in the throwing hand through the wind-up, and between both hands while aiming.
+  - The pizza bounce snaps into the rising pose with a stretch.
+  - Faces: focused while throwing and aiming, happy on a delivery, sad when it's ruined.
+- **HUD** (`js/ui/hud.js`):
+  - **Pizza status widget:** bottom-centre. A box icon with a condition bar and a heat thermometer, steam above 70 heat and cracks under 30 condition. An "OUT" tag shows while it's thrown, a bar flashes under 20, and a hint line sits above it.
+  - **Messages:** big centre text ("DELIVERED!", "PIZZA RUINED!") and small rising pop-ups ("PIZZA STEP!", "9.8 m THROW +49", "−10 CONDITION").
+- **Camera** (`js/player/camera.js`): aim mode with `setAim(active, yaw)`. It blends in and out, turns to the aim point, and keeps the shoulder offset out of walls.
+- **World objects** (`js/world/objects.js`): `makePickupPad` (glowing disc with a spinning box over it), `makeCustomerDoor` (door on a hinge, house number, glowing outline, delivery ring, `celebrate()`) and `makeBell`.
+- **Parkour Playground:**
+  - **Pad:** a pick-up pad just ahead of the spawn.
+  - **Bell:** a test bell to its east.
+  - **Pizza Step sign:** explains the bounce.
+  - **Delivery street:** south past the pool. It has a street door (No. 12) and a porch door 3 m up (No. 14A), to throw up to.
+  - **Teleports:** Pick-up pad, Delivery street (out of range), Street door and Porch door.
+- **Debug panel:**
+  - **Pizza section:** state, heat, condition, bounces this jump, the door in range, and deliveries with the last throw's metres and style.
+  - **Pizza tools:** New pizza, Remove pizza, Heat −25 and Condition −25.
+  - **Recent moves:** the list shows pizza events.
+- **Anim Lab:** five new moves: Pizza throw (running) + catch, Pizza throw (standing) + catch, Pizza throw (in the air) + bounce, Delivery throw (aim, lob) and Delivery throw (running).
+
+### Choices that fill gaps in, or differ from, SPEC.md
+
+Each was found by scripted play-testing in a browser.
+
+- **Ground throws glide down to waist height** (0.9 m) over their 10 m (about 2°), instead of flying level at chest height. At 1.25 m the box top sat only 0.4 m under the jump's apex, and a Pizza Step needed near frame-perfect timing.
+- **Landing assist:** falling onto the box from within 2.4 m, you drift towards it (up to 4 m/s) if you'd otherwise just miss. Nothing changes when you're on target. A bounce counts within 0.95 m of the box centre. Together these give about 0.3 s of timing window for a running Pizza Step.
+- **After a bounce the box flies straight back** (like a cap after a cap jump). A second bounce in the same airtime is a combo: bounce, throw again at the top, double jump, dash onto it.
+- **Recall:** tap Throw while the box is out to call it straight back.
+- **The returning box flies through walls** (it homes straight in), so it can't get stuck.
+- **Throw direction:** where the stick points if it's pushed past halfway, otherwise the way you face.
+- **Quick tap of Deliver** (under 0.2 s) lobs straight at the door, so you can deliver mid-air (and get the ×1.5) with one thumb.
+- **The delivery zone is a cylinder:** 2.5 m across the floor, from 0.6 m below it to 2.6 m above. A lob that drops into it on the way down counts (the customer catches it), and so does one that bounces off the house into it.
+- **Lob flight:** gravity 25 m/s² (a little floatier than you), flight time 0.55 s + 0.026 s per metre.
+- **The guide's `throwRelease` and `throwFollow` right arms are retuned** for the rig's XZY shoulders (fwd 90 / out −25 and fwd 78 / out −5). With the guide's out 70 / 95, the arm swung out behind the courier.
+- **Standing aim and lob only dip the hips and roll the ankles;** the foot IK bends the knees. Taking the whole `lobWindup` lower body made planted feet slide (1.3 m/s in the Anim Lab).
+- **A throw starts from the arms as they're seen** (hands IK'd onto the box). Starting from the un-IK'd pose made a 58° elbow pop.
+
+### Hooks added to earlier files
+
+| File | Hook |
+| --- | --- |
+| `js/player/player.js` | `speedMul` (run top speed multiplier), `pizzaBounce(topY, speed)`, `PEVENT.WALL_HIT` (value: speed into the wall, sent from 4 m/s; Phase 9 can thud and shake on it), `PEVENT.PIZZA_BOUNCE` |
+| `js/input/touch.js`, `js/input/actions.js` | `dragX` / `dragY` on a held button: how far the thumb has slid since it landed |
+| `js/player/camera.js` | `setAim(active, yaw)` |
+| `js/anim/animator.js` | `setHolding`, `playUpper`, `setAim`, `setCatchReady`, `catchBox`, and pizza events for the Anim Lab |
+| `js/anim/poses.js` | `throwRelease`, `throwFollow` right arms (see above) |
+
+### Notes for later phases
+
+- **Phase 3:**
+  - **Stops:** build pick-up pads and doors with `makePickupPad` and `makeCustomerDoor` (`js/world/objects.js`), and hand them over with `pizza.setStops(pads, doors, targets)`. A door object has `x, y, z` (the zone centre on the floor), `radius`, `handX/Y/Z` and `celebrate()`.
+  - **Door checks:** `updateDoors()` checks line of sight to every door each step. With 45+ doors, pass only the current order's door (Phase 4).
+- **Phase 4:**
+  - **Events to score:** `DELIVERED` (`{ method, metres, style, bonus, midAir, afterKick, heat, condition, door }`), `RUINED` (a strike), `BOUNCE` (+40 style "Pizza Step"), `DAMAGE`, `SOGGY`.
+  - **HUD:** `hud.js` has the pizza status, `showBigText` and `showPop`.
+  - **Hot and Fresh:** read `pizza.heat` on delivery.
+- **Phase 5:**
+  - **Thief stuns:** a thief can register as a target (`hit()` stuns it for 1.5 s).
+  - **Stealing:** stealing a hovering box (`state` `hover` or `out`) needs a `steal()` (not built yet).
+  - **Tug:** a tug costs `pizza.damage(15)`.
+- **Phase 6:** Bouncy Box sets `pizza.extraBounces = 1`.
+- **Phase 7b:** Fragile sets `pizza.allowThrow = false` (no throws or bounces) and `pizza.damageMul = 2`. The Big Order stack (`makeBoxStack` in `js/anim/props.js`) isn't wired in yet.
+- **Phase 9:**
+  - **Sounds:** `THROW`, `RELEASE`, `CATCH`, `BOUNCE`, `DELIVERED` and `PEVENT.WALL_HIT`; a whirr loop while `pizza.isOut`.
+  - **Effects:** the cheese-yellow ribbon trail and steam off a hot box. The ring burst in `PizzaView` is a placeholder to restyle.
+
 ## Animation and characters (docs/ANIMATION_GUIDE.md)
 
 Every model and animation rebuilt to the animation guide, which now lives in the repo at `docs/ANIMATION_GUIDE.md`. Test everything in the new **Anim Lab** (`tools/animlab.html`) before it goes into the game.

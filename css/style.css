@@ -693,6 +693,299 @@ body.left-handed #error-badge {
   right: calc(var(--safe-right) + 6px);
 }
 
+/* Throw becomes Deliver near a customer's door. */
+.btn-throw.deliver {
+  --btn-colour: var(--basil);
+  opacity: 0.9;
+  box-shadow: 0 0 0 calc(4px * var(--s)) var(--cheese);
+  animation: deliver-glow 0.9s ease-in-out infinite alternate;
+}
+.btn-throw.deliver .label {
+  font-size: 0.85em;
+}
+@keyframes deliver-glow {
+  from { box-shadow: 0 0 0 calc(3px * var(--s)) var(--cheese); }
+  to { box-shadow: 0 0 0 calc(8px * var(--s)) rgba(255, 201, 60, 0.55); }
+}
+
+/* ---------- HUD (Phase 2: pizza status, big text, pop-ups) ---------- */
+
+#hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+#pizza-status {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 10px * var(--s));
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: calc(12px * var(--s));
+  padding: calc(8px * var(--s)) calc(14px * var(--s)) calc(8px * var(--s)) calc(10px * var(--s));
+  border: calc(4px * var(--s)) solid var(--ink);
+  border-radius: calc(18px * var(--s));
+  background: var(--tomato);
+  box-shadow: 0 calc(5px * var(--s)) 0 var(--ink);
+}
+#pizza-status .pz-note {
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 8px * var(--s));
+  transform: translateX(-50%);
+  white-space: nowrap;
+  padding: calc(3px * var(--s)) calc(12px * var(--s));
+  border-radius: calc(12px * var(--s));
+  background: rgba(26, 20, 35, 0.7);
+  font-size: calc(15px * var(--s));
+  font-weight: 700;
+  text-shadow: 0 calc(2px * var(--s)) 0 var(--ink);
+}
+
+/* Box icon */
+.pz-icon {
+  position: relative;
+  flex: none;
+  width: calc(56px * var(--s));
+  height: calc(56px * var(--s));
+}
+.pz-box {
+  position: absolute;
+  inset: 0;
+  border: calc(4px * var(--s)) solid var(--ink);
+  border-radius: calc(9px * var(--s));
+  background: #F4F1E8;
+  overflow: hidden;
+  transition: opacity 120ms ease-out, filter 120ms ease-out;
+}
+.pz-lid {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 22%;
+  height: calc(3px * var(--s));
+  background: rgba(26, 20, 35, 0.35);
+}
+.pz-logo {
+  position: absolute;
+  left: 50%;
+  top: 56%;
+  width: 46%;
+  height: 46%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  border: calc(3px * var(--s)) solid var(--tomato);
+  background: radial-gradient(circle, var(--cheese) 0 45%, var(--crust) 46% 100%);
+}
+.pz-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 14%;
+  background: var(--tomato);
+}
+.pz-cracks {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: none;
+}
+.pz-cracks polyline {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: 3;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+#pizza-status.cracked .pz-cracks { display: block; }
+.pz-tag {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) rotate(-12deg);
+  padding: 0 calc(5px * var(--s));
+  border: calc(3px * var(--s)) solid var(--ink);
+  border-radius: calc(6px * var(--s));
+  background: var(--cheese);
+  color: var(--ink);
+  font-size: calc(13px * var(--s));
+  font-weight: 700;
+  display: none;
+}
+#pizza-status.out .pz-box { opacity: 0.45; }
+#pizza-status.out .pz-tag { display: block; }
+
+/* Steam when hot */
+.pz-steam {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 88%;
+  height: calc(30px * var(--s));
+  display: none;
+}
+#pizza-status.hot .pz-steam { display: block; }
+.pz-steam i {
+  position: absolute;
+  bottom: 0;
+  width: calc(8px * var(--s));
+  height: calc(16px * var(--s));
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.85);
+  animation: steam 1.2s ease-out infinite;
+}
+.pz-steam i:nth-child(1) { left: 18%; animation-delay: 0s; }
+.pz-steam i:nth-child(2) { left: 44%; animation-delay: 0.4s; }
+.pz-steam i:nth-child(3) { left: 70%; animation-delay: 0.8s; }
+@keyframes steam {
+  0% { transform: translateY(0) scale(0.6); opacity: 0; }
+  25% { opacity: 0.9; }
+  100% { transform: translateY(calc(-22px * var(--s))) scale(1.2) translateX(calc(4px * var(--s))); opacity: 0; }
+}
+
+/* Meters */
+.pz-meters {
+  display: flex;
+  flex-direction: column;
+  gap: calc(6px * var(--s));
+}
+.pz-row {
+  display: flex;
+  align-items: center;
+  gap: calc(8px * var(--s));
+}
+.pz-label {
+  width: calc(92px * var(--s));
+  font-size: calc(14px * var(--s));
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-shadow: 0 calc(2px * var(--s)) 0 var(--ink);
+}
+.pz-num {
+  width: calc(42px * var(--s));
+  text-align: right;
+  font-size: calc(18px * var(--s));
+  font-weight: 700;
+  text-shadow: var(--outline);
+}
+.pz-bar,
+.pz-thermo .tube {
+  position: relative;
+  width: calc(150px * var(--s));
+  height: calc(16px * var(--s));
+  border: calc(3px * var(--s)) solid var(--ink);
+  border-radius: calc(9px * var(--s));
+  background: rgba(26, 20, 35, 0.55);
+  overflow: hidden;
+}
+.pz-bar .fill,
+.pz-thermo .fill {
+  position: absolute;
+  inset: 0;
+  transform-origin: 0 50%;
+  border-radius: calc(6px * var(--s));
+  will-change: transform;
+}
+.pz-bar .fill { background: #7BD389; }
+#pizza-status.cond-ok .pz-bar .fill { background: var(--cheese); }
+#pizza-status.cond-bad .pz-bar .fill { background: #FF6B6B; }
+
+/* Heat thermometer: a tube with a bulb on the left end */
+.pz-thermo {
+  position: relative;
+  display: flex;
+  align-items: center;
+  padding-left: calc(10px * var(--s));
+}
+.pz-thermo .tube {
+  width: calc(140px * var(--s));
+  border-radius: 0 calc(9px * var(--s)) calc(9px * var(--s)) 0;
+}
+.pz-thermo .bulb {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: calc(22px * var(--s));
+  height: calc(22px * var(--s));
+  transform: translateY(-50%);
+  border: calc(3px * var(--s)) solid var(--ink);
+  border-radius: 50%;
+  background: #FF8A3D;
+}
+.pz-thermo .fill { background: linear-gradient(90deg, #FF8A3D, #FF5A3D); }
+#pizza-status.hot .pz-thermo .fill,
+#pizza-status.hot .pz-thermo .bulb { background: #FF3D3D; }
+#pizza-status.cold .pz-thermo .fill,
+#pizza-status.cold .pz-thermo .bulb { background: #6EC6FF; }
+
+#pizza-status.warn-cond .pz-row.cond,
+#pizza-status.warn-heat .pz-row.heat {
+  animation: warn-flash 0.5s steps(2, jump-none) infinite;
+}
+@keyframes warn-flash {
+  from { opacity: 1; }
+  to { opacity: 0.35; }
+}
+
+/* No pizza */
+#pizza-status.none {
+  background: rgba(26, 20, 35, 0.6);
+}
+#pizza-status.none .pz-box { opacity: 0.35; filter: grayscale(1); }
+#pizza-status.none .pz-meters { opacity: 0.35; }
+
+/* Big centre text */
+#big-text {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 30%;
+  text-align: center;
+  font-weight: 700;
+  font-size: calc(64px * var(--s));
+  line-height: 1;
+  letter-spacing: 0.02em;
+  text-shadow: var(--outline);
+  color: #fff;
+}
+#big-text.good { color: var(--cheese); }
+#big-text.bad { color: #FF6B6B; }
+
+/* Pop-ups that rise from above the pizza status */
+#pops {
+  position: absolute;
+  left: 50%;
+  bottom: calc(var(--safe-bottom) + 130px * var(--s));
+  width: 0;
+  height: 0;
+}
+.pop {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  transform: translateX(-50%);
+  white-space: nowrap;
+  font-size: calc(30px * var(--s));
+  font-weight: 700;
+  text-shadow: var(--outline);
+  opacity: 0;
+}
+.pop.good { color: var(--cheese); }
+.pop.bad { color: #FF6B6B; }
+.pop.go {
+  animation: pop-rise 1.1s cubic-bezier(0.2, 0.9, 0.3, 1) both;
+}
+@keyframes pop-rise {
+  0% { transform: translateX(-50%) translateY(0) scale(0.6); opacity: 0; }
+  15% { transform: translateX(-50%) translateY(calc(-10px * var(--s))) scale(1.12); opacity: 1; }
+  70% { opacity: 1; }
+  100% { transform: translateX(-50%) translateY(calc(-70px * var(--s))) scale(1); opacity: 0; }
+}
+
 /* ---------- Movement info bar (debug) ---------- */
 
 #info-bar {

@@ -44,6 +44,8 @@ export const PEVENT = Object.freeze({
   RESPAWN: 'respawn',
   ANIME_RUN: 'animeRun',    // the lean-forward sprint kicked in
   SPRINT_LOST: 'sprintLost',
+  WALL_HIT: 'wallHit',      // ran or flew into a wall; value: speed into it (m/s)
+  PIZZA_BOUNCE: 'pizzaBounce', // launched off the thrown pizza box
 });
 
 function clamp(v, lo, hi) {
@@ -177,6 +179,10 @@ export class Player {
     // Visual helpers for the rig.
     this.stepVisual = 0;     // m, eases out after step-ups
 
+    // Hooks for the pizza (Phase 2): run faster while the box is out.
+    this.speedMul = 1;
+    this.wallHitSpeed = 0;   // fastest hit into a wall during the last move()
+
     this.listeners = [];
 
     // Scratch objects for queries.
@@ -240,10 +246,28 @@ export class Player {
     this.updateTopSpeed();
   }
 
-  // Refreshes double jump and air dash (landing, wall kicks; pizza bounce in Phase 2).
+  // Refreshes double jump and air dash (landing, wall kicks, pizza bounces).
   refreshAirMoves() {
     this.canDoubleJump = true;
     this.airDashes = P.dash.airDashes;
+  }
+
+  // Pizza bounce: launched straight up off the box top (feet at topY).
+  // Called by the pizza before this step's update, so the jump happens this step.
+  pizzaBounce(topY, speed) {
+    if (this.y < topY) this.y = topY;
+    this.vy = speed;
+    this.grounded = false;
+    this.coyote = 0;
+    this.jumpBuffer = 0;
+    this.jumpCutArmed = false;
+    this.kickWaitActive = false;
+    this.wallSliding = false;
+    this.wallSlideTime = 0;
+    this.refreshAirMoves();
+    if (this.height < P.height) this.tryStand();
+    this.setState(PSTATE.AIR);
+    this.emit(PEVENT.PIZZA_BOUNCE, speed);
   }
 
   // ---------- Spawning ----------
@@ -407,7 +431,7 @@ export class Player {
       dirX = Math.sin(this.yaw);
       dirZ = -Math.cos(this.yaw);
     }
-    const top = this.crouching ? P.crouch.speed : this.topSpeed;
+    const top = this.crouching ? P.crouch.speed : this.topSpeed * this.speedMul;
     const mag = a.moveMag;
 
     if (mag < P.moveDeadInput) {
@@ -1215,6 +1239,7 @@ export class Player {
     const n = Math.max(1, Math.ceil(travel / P.substep));
     const sdt = dt / n;
     const r = P.radius;
+    let hitSpeed = 0;
 
     for (let i = 0; i < n; i++) {
       const prevFeet = this.y;
@@ -1237,6 +1262,7 @@ export class Player {
             this.wallImpactTime = 0;
             this.approachSpeed = preSpeed;
           }
+          if (-dot > hitSpeed) hitSpeed = -dot;
           this.vx -= dot * c.nx;
           this.vz -= dot * c.nz;
         }
@@ -1282,5 +1308,8 @@ export class Player {
         this.grounded = false;
       }
     }
+
+    this.wallHitSpeed = hitSpeed;
+    if (hitSpeed >= P.wallHitEventSpeed) this.emit(PEVENT.WALL_HIT, hitSpeed);
   }
 }

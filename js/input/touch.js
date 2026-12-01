@@ -10,7 +10,7 @@
 import { CONFIG } from '../config.js';
 import { settings, onSettingsChange } from '../settings.js';
 import { platform } from '../platform.js';
-import { pressAction, releaseAction } from './actions.js';
+import { pressAction, releaseAction, dragAction } from './actions.js';
 
 const T = CONFIG.TOUCH;
 const G = CONFIG.GESTURE;
@@ -362,6 +362,9 @@ function onMove(e) {
       input.look.dy += y - r.y;
       input.look.totalX += x - r.x;
       input.look.totalY += y - r.y;
+    } else if (r.owner === OWNER.BUTTON && r.button) {
+      // A held button stays held when the thumb slides off it (Throw aims this way).
+      dragAction(r.button.id, x - r.startX, y - r.startY);
     }
     r.x = x;
     r.y = y;

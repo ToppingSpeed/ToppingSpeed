@@ -16,8 +16,10 @@ export const actions = {
   cameraYaw: 0, // rad; 0 = looking north (-Z), clockwise positive
 };
 
+// dragX / dragY: how far (CSS px) the finger holding the button has slid since it
+// landed (the delivery throw aims with it). They keep their last value after release.
 for (const id of ACTION_IDS) {
-  actions[id] = { held: false, pressed: false, released: false };
+  actions[id] = { held: false, pressed: false, released: false, dragX: 0, dragY: 0 };
 }
 
 export function pressAction(id) {
@@ -25,6 +27,15 @@ export function pressAction(id) {
   if (!a) return;
   a.held = true;
   a.pressed = true;
+  a.dragX = 0;
+  a.dragY = 0;
+}
+
+export function dragAction(id, dx, dy) {
+  const a = actions[id];
+  if (!a || !a.held) return;
+  a.dragX = dx;
+  a.dragY = dy;
 }
 
 export function releaseAction(id) {

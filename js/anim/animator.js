@@ -3,7 +3,8 @@
 //
 // Every frame it builds one pose in layers (docs/ANIMATION_GUIDE.md, "Layering"):
 //   1. base       locomotion (distance-driven), a recipe, or a held pose
-//   2. upper body pizza carry (two-hand / waiter), idle fidgets, arm overrides
+//   2. upper body pizza carry (two-hand / waiter / none), pizza actions (throw,
+//                 delivery aim and lob, catch), idle fidgets, arm overrides
 //   3. additive   breathing, weight shifts, landing impact, hips spring, look-at
 //   4. fix-ups    hands IK'd onto the box, feet IK'd onto the ground, box and
 //                 cap-brim springs, squash and stretch, flips, face
@@ -15,6 +16,10 @@
 //     slopeDeg, mantleTime, kickNx, kickNz }
 // yaw uses the game's convention: 0 = facing north (-Z), clockwise positive.
 // Events (jump, land, dash, ...) arrive through event(type, value).
+// Pizza (Phase 2): setHolding(on) says whether the box is in the hands (the carry
+// blends out while it's thrown); playUpper('throw' | 'lobRelease') plays an
+// upper-body recipe while the legs keep going; setAim(on) holds the lobWindup;
+// setCatchReady(on) reaches for a returning box; catchBox() takes it back.
 
 import * as THREE from '../../lib/three.module.js';
 import { JOINTS, makePose, copyPose, lerpPose, applyPose, mirrorPose, DEG } from './pose.js';
@@ -174,7 +179,24 @@ export class CharacterAnimator {
 
     // Secondary motion.
     this.box = { pos: new THREE.Vector3(0, 0.02 * this.dims.H, 0.36), lagZ: { x: 0, v: 0 }, lagY: { x: 0, v: 0 },
-      tilt: { x: 0, v: 0 }, roll: { x: 0, v: 0 }, lid: { x: 0, v: 0 }, spin: 0, visible: !!this.opts.carry };
+      tilt: { x: 0, v: 0 }, roll: { x: 0, v: 0 }, lid: { x: 0, v: 0 }, spin: 0, visible: !!this.opts.carry,
+      squash: { x: 0, v: 0 }, dip: { x: 0, v: 0 } };
+    this.handTipL = new THREE.Vector3();
+
+    // Pizza actions on the upper body.
+    this.upper = null;           // { name, recipe, t } recipe playing (throw, lobRelease)
+    this.upperW = 0;             // its weight
+    this.upperLegW = 0;          // how much of its lower body applies (standing still only)
+    this.upperStart = makePose();
+    this.upperPose = makePose();
+    this.aimOn = false;          // delivery aim: hold lobWindup
+    this.aimRaw = 0;
+    this.aimW = 0;
+    this.aimPose = makePose();
+    this.aimPoint = null;        // world Vector3 the head turns to while aiming
+    this.catchOn = false;        // reaching for a returning box
+    this.catchRaw = 0;
+    this.catchW = 0;
     this.handTip = new THREE.Vector3();
     this.boxTarget = new THREE.Vector3();
     this.plant = null;           // { side: 'L', world: Vector3, from, to } hand planted on a ledge / obstacle
@@ -238,6 +260,39 @@ export class CharacterAnimator {
       case 'roll':
         this.box.lagY.v -= 0.4;
         break;
+      case 'pizzaBounce':
+        // Feet hit the box: snap straight into the rising pose (a deliberate impact).
+        this.snapNext = true;
+        this.addEnv('stretchY', 0.12, 0.14);
+        this.react('determined', 0.6);
+        break;
+      // Pizza actions as events too, so the Anim Lab's scripted moves can play them.
+      case 'throwStart':
+        this.playUpper('throw');
+        break;
+      case 'throwRelease':
+      case 'lobLetGo':
+        this.setHolding(false);
+        break;
+      case 'catchReady':
+        this.setCatchReady(true);
+        break;
+      case 'catch':
+        this.catchBox();
+        break;
+      case 'aimStart':
+        this.setAim(true);
+        break;
+      case 'lob':
+        this.setAim(false);
+        this.playUpper('lobRelease');
+        break;
+      case 'delivered':
+        this.react('happy', 1.4);
+        break;
+      case 'ruined':
+        this.react('sad', 1.6);
+        break;
       case 'mantle':
       case 'vault':
         this.react('focused', 0.4);
@@ -265,6 +320,55 @@ export class CharacterAnimator {
   react(expr, hold) {
     this.expr = expr;
     this.exprHold = Math.max(this.exprHold, hold);
+  }
+
+  // ---------- Pizza actions ----------
+
+  // Is the box in the hands? Off while it's thrown or delivered: the carry blends out
+  // to the locomotion arms over 0.15 s (and back in on a catch or pick-up).
+  setHolding(on) {
+    this.box.visible = !!on;
+    if (this.rig.box) this.rig.box.group.visible = this.box.visible && !!this.opts.carry;
+  }
+
+  get holding() {
+    return this.box.visible;
+  }
+
+  // Upper-body recipe ('throw', 'lobRelease'): blends from wherever the arms are and
+  // back out over 0.15 s when it ends. The legs keep running underneath.
+  playUpper(name) {
+    const recipe = RECIPES[name];
+    if (!recipe) return;
+    // Start from the arms as they're seen (hands IK'd onto the box), and let the
+    // overlap smoothing start there too, so nothing jumps when the IK lets go.
+    copyPose(this.upperStart, this.out);
+    for (const j in ARMS_MASK) this.cur[j] = this.out[j];
+    this.upper = { name, recipe, t: 0 };
+    this.cancelFidget();
+    if (name === 'throw') this.react('focused', 0.5);
+  }
+
+  // Delivery aim: hold lobWindup with a slow bob. aimPoint (a world Vector3, or null):
+  // the head, eyes and chest turn towards it.
+  setAim(on, aimPoint) {
+    this.aimOn = !!on;
+    this.aimPoint = on && aimPoint ? aimPoint : null;
+    if (on) this.cancelFidget();
+  }
+
+  setCatchReady(on) {
+    this.catchOn = !!on;
+  }
+
+  // The box is back in the hands: it squashes 1.2 / 0.8 and springs back; the arms dip.
+  catchBox() {
+    this.setHolding(true);
+    this.catchOn = false;
+    this.box.squash.x = 0.2;
+    this.box.squash.v = 0;
+    this.box.dip.v += 9;
+    this.box.lagY.v -= 0.6;
   }
 
   addEnv(kind, dur, amount) {
@@ -321,6 +425,7 @@ export class CharacterAnimator {
     if (this.armPose && this.mode !== 'pose' && this.mode !== 'recipe') {
       blendMasked(B, B, this.armPose, this.opts.armOverride.weight ?? 1, this.opts.armOverride.mask || LEFT_ARM_MASK);
     }
+    this.updateUpper(dt, d, B);
     this.updateFidget(dt, d, B);
 
     // 3. Additive.
@@ -696,6 +801,7 @@ export class CharacterAnimator {
       return;
     }
     let want = CARRY_BY_MODE[this.mode] || 'low';
+    const holding = this.box.visible;
     if (this.mode === 'loco') {
       // Hysteresis around 6 m/s so the box doesn't flick between hands.
       if (this.carryMode === 'waiter' ? this.speed > 5.3 : this.speed > 6.5) want = 'waiter';
@@ -703,7 +809,8 @@ export class CharacterAnimator {
     }
     if (this.mode === 'pose' || this.mode === 'recipe') want = this.labMode.carry || 'low';
     if (want === 'keep') want = this.carryMode;
-    if (this.fidget && (this.fidget.name === 'checkWatch' || this.fidget.name === 'boxSpin')) want = 'waiter';
+    if (holding && this.fidget && (this.fidget.name === 'checkWatch' || this.fidget.name === 'boxSpin')) want = 'waiter';
+    if (!holding) want = 'none';         // thrown or delivered: locomotion arms
     this.carryMode = want;
     const rate = dt / 0.15;    // 0.15 s blend between carry modes
     const lowT = want === 'low' ? 1 : 0, waiterT = want === 'waiter' ? 1 : 0;
@@ -713,19 +820,73 @@ export class CharacterAnimator {
     this.waiterW = ease.inOutQuad(this.waiterRaw);
   }
 
+  // Pizza actions (layer 2): delivery aim, throw and lob recipes, reaching for a catch.
+  // Standing still, the aim and lob use the whole body (crouch, rise onto the toes);
+  // on the move only the upper body, so the legs keep running.
+  updateUpper(dt, d, B) {
+    const standing = (this.mode === 'loco' ? 1 : 0) * (1 - smoothRange(this.speed, 0.6, 2.5));
+
+    // Aim: lobWindup with a slow 1 Hz bob, eased in and out over 0.12 s.
+    this.aimRaw = moveTo(this.aimRaw, this.aimOn ? 1 : 0, dt / 0.12);
+    this.aimW = ease.inOutQuad(this.aimRaw);
+    if (this.aimW > 0) {
+      const a = this.aimPose;
+      copyPose(a, P.lobWindup);
+      const bob = Math.sin(TAU * this.time);
+      a.hipsY += 0.012 * bob;
+      a.spineFwd += 2 * bob;
+      a.shoulderFwdL += 4 * bob;
+      a.shoulderFwdR += 4 * bob;
+      blendMasked(B, B, a, this.aimW, UPPER_MASK);
+      if (standing > 0) blendMasked(B, B, a, this.aimW * standing, LOB_LEG_MASK);
+      B.spineTwist += this.lookYaw * 0.25 * this.aimW;     // the body follows the head round to the target
+    }
+
+    // Recipe: starts from the pose it began in (no pop), holds its last key, then
+    // blends back out over 0.15 s (inOutQuad).
+    const u = this.upper;
+    if (u) {
+      u.t += dt;
+      const r = u.recipe;
+      const endT = r.dur / 1000;
+      sampleRecipe(r.keys, Math.min(u.t, endT) * 1000, this.upperPose, this.upperStart);
+      let w = 1;
+      if (u.t > endT) w = 1 - ease.inOutQuad(Math.min(1, (u.t - endT) / 0.15));
+      this.upperW = w;
+      this.upperLegW = u.name === 'lobRelease' ? standing : 0;
+      blendMasked(B, B, this.upperPose, w, UPPER_MASK);
+      if (this.upperLegW > 0) blendMasked(B, B, this.upperPose, w * this.upperLegW, LOB_LEG_MASK);
+      if (w <= 0) this.upper = null;
+    } else {
+      this.upperW = 0;
+      this.upperLegW = 0;
+    }
+
+    // Reaching for the returning box (100 ms before it arrives), then a small dip on the catch.
+    this.catchRaw = moveTo(this.catchRaw, this.catchOn ? 1 : 0, dt / 0.1);
+    this.catchW = ease.inOutQuad(this.catchRaw) * (1 - this.upperW);
+    if (this.catchW > 0) blendMasked(B, B, P.catch, this.catchW, CATCH_MASK);
+    springBouncy(this.box.dip, 0, 5, 0.5, dt);
+    if (this.box.dip.x !== 0) {
+      B.shoulderFwdL -= 5 * this.box.dip.x;
+      B.shoulderFwdR -= 5 * this.box.dip.x;
+    }
+  }
+
   cancelFidget() {
     if (this.fidget) this.fidget.cancel = true;
   }
 
   updateFidget(dt, d, B) {
-    const canFidget = this.opts.fidgets && this.mode === 'loco' && this.speed < 0.2 && this.shuffle < 0.05 && !this.labMode;
+    const canFidget = this.opts.fidgets && this.mode === 'loco' && this.speed < 0.2 && this.shuffle < 0.05 && !this.labMode &&
+      !this.aimOn && !this.upper && !this.catchOn;
     this.stillTime = canFidget ? this.stillTime + dt : 0;
     if (!canFidget) this.cancelFidget();
     if (!this.fidget && canFidget) {
       this.fidgetWait -= dt;
       if (this.fidgetWait <= 0 && this.stillTime > 2.5) {
         let list = FIDGETS;
-        if (!this.opts.carry) list = ['lookAround', 'checkWatch'];
+        if (!this.opts.carry || !this.box.visible) list = ['lookAround', 'checkWatch'];
         this.fidget = { name: list[Math.floor(this.rand() * list.length)], t: 0, cancel: false };
         this.fidget.dur = FIDGET_TIME[this.fidget.name];
         this.fidgetWait = 6 + this.rand() * 4;     // every 6-10 s
@@ -827,10 +988,11 @@ export class CharacterAnimator {
 
   updateLook(dt, d, B) {
     let yaw = 0, pitch = 0;
-    if (this.lookTarget) {
+    const lookAt = this.lookTarget || (this.aimW > 0.01 ? this.aimPoint : null);
+    if (lookAt) {
       // World target into character space.
       const rig = this.rig;
-      _v.copy(this.lookTarget);
+      _v.copy(lookAt);
       rig.character.worldToLocal(_v);
       _v.y -= this.dims.headTop - 0.25;
       yaw = Math.atan2(_v.x, _v.z) / DEG;
@@ -1079,9 +1241,30 @@ export class CharacterAnimator {
     }
     if (this.mode === 'water') T.y += 0.12;                         // keep it out of the water!
 
+    // Pizza actions: the box stays in the throwing hand through the wind-up, and
+    // between both hands while aiming and lobbing.
+    const u = this.upper;
+    const throwGrip = u && u.name === 'throw' ? this.upperW : 0;
+    const lobGrip = Math.max(this.aimW, u && u.name === 'lobRelease' ? this.upperW : 0);
+    if (throwGrip > 0) {
+      _v.copy(this.handTip);
+      _v.y += 0.034;
+      T.lerp(_v, throwGrip);
+    }
+    if (lobGrip > 0) {
+      rig.shoulderL.updateMatrix();
+      rig.elbowL.updateMatrix();
+      rig.wristL.updateMatrix();
+      _m.multiplyMatrices(rig.shoulderL.matrix, rig.elbowL.matrix).multiply(rig.wristL.matrix);
+      this.handTipL.set(0, -D.handLen - 0.01, 0).applyMatrix4(_m);
+      _v.copy(this.handTip).add(this.handTipL).multiplyScalar(0.5);
+      T.lerp(_v, lobGrip);
+    }
+    const grip = Math.max(throwGrip, lobGrip);
+
     // Damp towards the target, then springs make it lag and wobble with the body.
     const k = 1 - Math.exp(-14 * dt);
-    box.pos.lerp(T, ww > 0.98 ? 1 - Math.exp(-30 * dt) : k);
+    box.pos.lerp(T, ww > 0.98 || grip > 0.5 ? 1 - Math.exp(-30 * dt) : k);
     const acc = this.accel;
     springBouncy(box.lagZ, clamp(-acc.z * 0.004, -0.06, 0.06), 3, 0.45, dt);
     springBouncy(box.lagY, clamp(-acc.y * 0.002, -0.05, 0.05), 3, 0.45, dt);
@@ -1101,8 +1284,17 @@ export class CharacterAnimator {
     if (box.lid.x > 1.1) box.lid.x = 1.1;
     rig.box.lid.rotation.x = -box.lid.x;
 
-    // Two-hand carry: hands IK'd onto the box edges.
-    const lw = this.lowW;
+    // Catch squash: 1.2 / 0.8, then a spring back to 1.
+    springBouncy(box.squash, 0, 6, 0.4, dt);
+    const sq = box.squash.x;
+    if (Math.abs(sq) < 1e-4 && Math.abs(box.squash.v) < 1e-3) {
+      box.squash.x = 0;
+      box.squash.v = 0;
+    }
+    rig.box.group.scale.set(1 + sq, 1 - sq, 1 + sq);
+
+    // Two-hand carry: hands IK'd onto the box edges (not while an action has the arms).
+    const lw = this.lowW * (1 - this.upperW) * (1 - this.aimW) * (1 - this.catchW);
     if (lw > 0.001) {
       rig.boxAnchor.updateMatrix();
       for (let s = 0; s < 2; s++) {
@@ -1194,6 +1386,7 @@ export class CharacterAnimator {
       else if (m === 'stunned') e = 'dizzy';
       else if (m === 'stumble') e = this.modeT < 0.35 ? 'shocked' : 'neutral';
       else if (this.fallTime > 1) e = 'shocked';
+      else if (this.aimOn || this.upper || this.catchOn) e = 'focused';
       else if (this.fidget && !this.fidget.cancel) e = this.fidget.name === 'boxSpin' || this.fidget.name === 'stretch' ? 'happy' : this.fidget.name === 'checkWatch' ? 'focused' : 'neutral';
       else if (m === 'slide' || m === 'dash' || m === 'wallKick' || m === 'doubleJump' || d.animeRun || this.speed > 12) e = 'determined';
       else if (this.speed > 5 || m === 'air' || m === 'wallSlide' || m === 'vault' || m === 'mantle' || m === 'roll') e = 'focused';
@@ -1209,6 +1402,11 @@ export class CharacterAnimator {
 // Masks for the idle fidgets.
 const CHECK_MASK = { headDown: 1, headYaw: 1, headTilt: 1, chestTwist: 1, shoulderFwdL: 1, shoulderOutL: 1, shoulderTwistL: 1, elbowL: 1 };
 const SPIN_MASK = { headDown: 1, headTilt: 1, spineSide: 1, shoulderFwdL: 1, shoulderOutL: 1, shoulderTwistL: 1, elbowL: 1 };
+// Standing aim and lob: the hips dip and rise and the ankles roll; the foot IK bends
+// the knees, so the planted feet stay put.
+const LOB_LEG_MASK = { hipsY: 1, ankleUpL: 1, ankleUpR: 1 };
+const CATCH_MASK = { spineFwd: 0.6, shoulderFwdL: 1, shoulderOutL: 1, shoulderTwistL: 1, elbowL: 1,
+  shoulderFwdR: 1, shoulderOutR: 1, shoulderTwistR: 1, elbowR: 1 };
 const STRETCH_MASK = { hipsY: 1, spineFwd: 1, spineSide: 1, chestFwd: 1, headDown: 1, headTilt: 1, ankleUpL: 1, ankleUpR: 1 };
 const LAND_MASK = Object.fromEntries(JOINTS.map((j) => [j, 1]));
 for (const j of Object.keys(ARMS_MASK)) LAND_MASK[j] = 0.5;
