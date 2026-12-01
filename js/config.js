@@ -2,7 +2,7 @@
 // Units are metres and seconds; Y is up; north is -Z. Colours are hex. Angles are degrees.
 
 export const CONFIG = {
-  VERSION: '0.1.0 (Phase 1)',
+  VERSION: '0.2.0 (Phase 2)',
 
   // Fixed-step game loop.
   LOOP: {
@@ -283,6 +283,124 @@ export const CONFIG = {
     },
 
     fallOutY: -60,
+    wallHitEventSpeed: 4,    // m/s into a wall before WALL_HIT is sent (pizza wall slams, Phase 9 thuds)
+  },
+
+  // The pizza (SPEC.md "The pizza"). Heat and condition run 0-100; either at 0 ruins it.
+  PIZZA: {
+    heatStart: 100,
+    conditionStart: 100,
+    heatDrain: 1.2,          // per second while you have a pizza (water: PLAYER.water.heatLoss)
+    wallSlamSpeed: 12,       // m/s into a wall while carrying...
+    wallSlamLoss: 5,         // ...costs this much condition
+    bounceLoss: 3,           // each pizza bounce
+    // (hard landing and splat losses are PLAYER.hardLanding / PLAYER.splat .conditionLoss)
+    hotAbove: 70,            // HUD box steams at this heat or more
+    crackedBelow: 30,        // HUD box cracks under this condition
+    lowWarning: 20,          // HUD bars flash under this
+
+    // Cappy-style throw (tap Throw).
+    throw: {
+      speed: 16,             // m/s out
+      distance: 10,          // m out
+      airPitch: 20,          // deg down when thrown in the air (hovers ~1.5 m below your feet)
+      releaseDelay: 0.11,    // s: the box leaves the hand 110 ms into the throw (recipe 'throw')
+      hoverTime: 0.6,
+      returnSpeed: 20,
+      returnSpeedFar: 30,    // when you're further than farDistance
+      farDistance: 25,
+      wallDropTime: 0.3,     // hits a wall: drops this long, then returns
+      catchCooldown: 0.4,
+      runBoost: 1.1,         // you run 10% faster while the box is out
+      stickAim: 0.5,         // stick pushed this far: throw where it points; otherwise where you face
+      handHeight: 1.25,      // m above the feet where the box leaves the hand
+      handForward: 0.35,
+      catchHeight: 1.2,      // m above the feet the box homes to
+      catchRadius: 0.55,
+      catchPoseLead: 0.1,    // s before arrival that the arms reach for it
+      radius: 0.21,          // half the box width, for collisions
+      halfHeight: 0.04,
+      clearance: 0.35,       // m kept above floors while flying (it skims up slopes)
+      skimUp: 0.35,          // m a flying box can lift per substep to skim a slope
+      substep: 0.15,         // m, longest move per collision check
+      dropGravity: 30,
+      wallBounce: 0.25,      // fraction of speed bounced back off a wall
+      spin: 25,              // rad/s, spinning flat like a frisbee
+      hoverSpin: 14,
+      hoverBobHeight: 0.05,  // m (visual)
+      hoverBobHz: 2,
+      maxTargetsPerThrow: 4, // bells, buttons, breakables (thieves from Phase 5)
+    },
+
+    // Landing on the hovering box (or the one still flying out).
+    bounce: {
+      speed: 12,             // m/s upward
+      perAirtime: 2,         // 3 with the Bouncy Box perk (Phase 6: pizza.extraBounces)
+      radius: 0.85,          // m from your centre to the box centre
+      below: 0.12,           // feet this far under the box top still count
+    },
+
+    // Delivery throw and hand delivery.
+    delivery: {
+      range: 30,             // m to the door, with line of sight: Throw becomes Deliver
+      losHeight: 1.0,        // line of sight is checked to this height above the zone floor
+      zoneRadius: 2.5,
+      zoneAbove: 2.6,        // the zone counts this far above its floor...
+      zoneBelow: 0.6,        // ...and this far below it
+      handMaxSpeed: 12,      // m/s; hand deliveries need you under this
+      handoffTime: 0.3,      // the customer grabs the box
+      tapTime: 0.2,          // s; a shorter press lobs straight at the door (auto-aim)
+      releaseDelay: 0.09,    // s: lobRelease lets go 90 ms in
+      releaseHeight: 1.7,    // m above the feet (arms overhead)
+      gravity: 25,           // m/s² on a lobbed box (floatier than you)
+      flightTimeBase: 0.55,  // s; flight time = base + metres x perMetre
+      flightTimePerMetre: 0.026,
+      maxDistance: 32,       // m from you to the aim point
+      minDistance: 1.5,
+      aimMetresPerPx: 0.06,  // thumb slide on Throw moves the aim point (per CSS px at UI scale 1)
+      arcDots: 28,
+      arcMaxTime: 3,         // s of arc preview at most
+      styleMetre: 5,         // style = metres thrown x this
+      styleBonus: 1.5,       // thrown mid-air or right after a wall kick
+      afterKickTime: 0.6,    // s that still counts as "right after a wall kick"
+      missReturnTime: 3,     // a missed lob lies this long, then flies back...
+      missReturnLoss: 10,    // ...costing this much condition
+      groundGrabRadius: 1.1, // m: run over a lying box to grab it
+      restBounce: 0.3,       // a lob that hits a wall bounces back this much
+    },
+
+    // Pick-up pads.
+    pad: {
+      radius: 1.6,
+      reachAbove: 1.2,       // m above the pad your feet can be and still grab it
+    },
+  },
+
+  // Pizza-related world objects: pick-up pads, customer doors, test bells.
+  STOPS: {
+    padGlowColour: 0xffc93c,
+    padRimColour: 0xe63946,
+    padPulseHz: 1.2,
+    padIconHeight: 1.5,      // m, the spinning box over the pad
+    padIconScale: 1.8,
+    padIconSpin: 2.2,        // rad/s
+    doorGlowColour: 0xffc93c,
+    doorGlowPulseHz: 2,
+    zoneColour: 0xffc93c,
+    zoneIdleOpacity: 0.22,
+    zoneActiveOpacity: 0.75,
+    zoneDoneColour: 0x2a9d8f,
+    doorOpenTime: 1.2,       // s the door stays open after a delivery
+    bellRadius: 0.55,        // m, how close the box must pass
+    bellRingTime: 1.5,
+    arcDotColour: 0xffffff,
+    arcDotSize: 0.07,
+    ringHitColour: 0x2a9d8f, // landing ring inside the zone
+    ringMissColour: 0xffffff,
+    burstColour: 0xffc93c,
+    burstTime: 0.35,
+    burstSize: 1.6,          // m radius at the end of a bounce ring burst
+    worldBoxShadow: 0.35,    // blob shadow radius under a thrown box
   },
 
   // Third-person camera.
@@ -304,6 +422,15 @@ export const CONFIG = {
     wallMargin: 0.25,        // m kept between the camera and a wall
     minDistance: 0.8,
     pushOutRate: 5,          // 1/s easing back out after a wall
+
+    // Aim mode (delivery throw): over the shoulder.
+    aimDistance: 3,
+    aimFov: 60,
+    aimShoulder: 0.65,       // m to the right of the player
+    aimHeight: 1.65,         // above the feet
+    aimPitch: 14,            // deg, looking down a little at the arc
+    aimBlendRate: 10,        // 1/s in and out of aim mode
+    aimYawRate: 14,          // 1/s turning to face the aim point
   },
 
   // The courier's model and animation live in js/anim (see docs/ANIMATION_GUIDE.md);
