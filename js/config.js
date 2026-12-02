@@ -146,9 +146,10 @@ export const CONFIG = {
     facingTurnRate: 14,      // how fast the body turns to face the stick when standing still (1/s)
 
     sprint: {
-      delay: 1.2,            // s of unbroken ground running
+      delay: 0.5,            // s of unbroken running (SPEC.md: 1.2; shortened for rooftop runs)
       topSpeed: 15,
-      rampTime: 2,           // s from 9 to 15 m/s
+      rampTime: 1.2,         // s from 9 to 15 m/s (SPEC.md: 2)
+      airCounts: true,       // time in the air with the stick pushed counts as running
       animeRunSpeed: 13,     // lean-forward, arms-back run above this
       minStick: 0.95,        // "keep the stick pushed"
       minSpeedFraction: 0.85,// of runSpeed, to count as running
@@ -229,6 +230,10 @@ export const CONFIG = {
       clearance: 0.15,       // m above the obstacle top
       headroom: 1.0,         // m of free space needed above the top
       minFacing: 0.6,        // stick and movement must point at the obstacle
+      // Vaulting something with a drop behind it (a roof edge, a railing): you hop over
+      // and fly on at full speed instead of being pulled down to the ground below.
+      dropAbove: 0.6,        // m lower than where you started = a drop
+      edgeHop: 2.5,          // m/s upward as you leave the top
     },
 
     mantle: {
@@ -247,6 +252,29 @@ export const CONFIG = {
     // straight up onto them, keeping your speed: no animation, no lock.
     ledgePop: {
       minSpeed: 4,           // m/s onto the ledge, at least
+    },
+
+    // Wall run (SPEC.md lists it as an unlockable move; on for everyone for now).
+    // Jump along a wall: you run along it at your speed with 20% gravity for 1.2 s.
+    // Jump off it (away, up, keeping your speed); pull the stick away or Slide to drop.
+    wallRun: {
+      enabled: true,
+      minSpeed: 6,           // m/s along the wall to start
+      maxAngle: 45,          // deg between your travel and the wall
+      reach: 0.85,           // m beyond the body (you get pulled in to the wall)
+      minWallAbove: 1.7,     // the wall must reach this far above your feet
+      time: 1.2,
+      gravityScale: 0.2,
+      entryUpMin: 2.5,       // m/s upward as you start...
+      entryUpMax: 5.5,       // ...but not more (or you'd climb the wall)
+      minEntryFall: -7,      // can't start falling faster than this
+      maxFall: 6,            // m/s down at most while running
+      stick: 1.5,            // m/s pressed into the wall
+      pullAway: 0.6,         // stick this far away from the wall: let go
+      jumpAway: 7,           // wall-run jump: out from the wall...
+      jumpUp: 10,            // ...up...
+      jumpKeepAlong: 1.0,    // ...and all your speed along it
+      jumpLock: 0.15,        // s the stick can't pull you back to the wall
     },
 
     // Ladders and drainpipes (Phase 3): push the stick into one to grab it.
@@ -271,7 +299,13 @@ export const CONFIG = {
     roll: {
       window: 0.25,          // tap Slide this long before landing
       neededAbove: 16,       // landing faster than this needs a roll
-      keepSpeed: 0.8,
+      keepSpeed: 1.0,        // a timed roll keeps all your speed (SPEC.md: 80%)
+      // Moving fast, landings are kinder: up to movingNeededAbove you just land and run on;
+      // up to autoMaxImpact you roll by yourself (a speed roll).
+      autoMinSpeed: 6,       // m/s across the ground counts as moving fast
+      movingNeededAbove: 20, // m/s down (about a 5 m drop after a jump) needs no roll when moving fast
+      autoMaxImpact: 29,     // m/s down at most for a speed roll (about 14 m); only a splat is worse
+      autoKeepSpeed: 0.9,
       time: 0.45,
       ringLeadTime: 0.7,     // s before impact that the Slide button starts flashing
     },
@@ -568,6 +602,7 @@ export const CONFIG = {
     road: 8,                 // m of asphalt
     sidewalk: 2,             // m each side (a 12 m street)
     kerb: 0.15,              // m, raised sidewalks and plaza paving
+    parapetMax: 0.38,        // m: roof lips are never taller, so you can run off a roof at full speed
     chunkSize: 80,           // m: static geometry is merged per district in tiles this big (frustum culling)
     edgeWallHeight: 80,      // invisible wall round the city
     harbourLevel: -1.4,      // water surface (Phase 7a builds the waterfront)
@@ -629,7 +664,7 @@ export const CONFIG = {
       storey: 3.5,
       alley: 4,              // m wide
       chimney: 2.6,          // m: the narrow gap between some buildings (wall-kick chimney)
-      parapet: 0.5,
+      parapet: 0.35,         // a lip you run straight over (under the 0.45 m step-up)
       parapetThickness: 0.3,
       fireEscapeChance: 0.24,
       waterTowerChance: 0.16,
@@ -652,6 +687,8 @@ export const CONFIG = {
       garageHeight: 3.0,
       fenceHeight: 1.1,      // vaultable
       trampolineChance: 0.45,
+      bungalowChance: 0.22,  // single-storey houses
+      gableFrontChance: 0.35,// roof ridge running back from the street (a gable facing it)
       houseColours: [0xf2d7b6, 0x8fb8de, 0xf4a261, 0xe9c46a, 0xa8dadc, 0xf1faee, 0xcdb4db, 0xb5e48c, 0xffd6a5],
       roofColours: [0x6d597a, 0x8e3b2e, 0x3d405b, 0x4f6d7a, 0x7f5539],
       doorColours: [0x2a9d8f, 0xe63946, 0x264653, 0xf4a261, 0x6d597a, 0x1d3557],

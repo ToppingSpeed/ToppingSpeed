@@ -13,8 +13,9 @@
 //
 // The driver is a snapshot of the character's movement each frame:
 //   { state, speed, vx, vy, vz, yaw, crouching, animeRun, wallSliding, stepVisual,
-//     slopeDeg, mantleTime, kickNx, kickNz, climbDist }
-// (climbDist: metres climbed on ladders and drainpipes; it drives the climb cycle.)
+//     slopeDeg, mantleTime, kickNx, kickNz, climbDist, wallRunSide }
+// (climbDist: metres climbed on ladders and drainpipes; it drives the climb cycle.
+// wallRunSide: +1 when a wall run's wall is on the left, -1 on the right.)
 // yaw uses the game's convention: 0 = facing north (-Z), clockwise positive.
 // Events (jump, land, dash, ...) arrive through event(type, value).
 // Pizza (Phase 2): setHolding(on) says whether the box is in the hands (the carry
@@ -59,6 +60,8 @@ const BLENDS = {
   '*>water': [0.2, 'outQuad'],
   '*>climb': [0.12, 'outQuad'],
   'climb>*': [0.12, 'inOutQuad'],
+  '*>wallRun': [0.1, 'outQuad'],
+  'wallRun>*': [0.15, 'inOutQuad'],
   'pose>*': [0.25, 'inOutQuad'],
   '*>pose': [0.25, 'inOutQuad'],
   '*>*': [0.12, 'inOutQuad'],
@@ -73,7 +76,7 @@ const RECIPE_MODES = { doubleJump: 'doubleJump', wallKick: 'wallKick', dash: 'da
 // Which hand holds the box in each mode: 'low' = both hands in front, 'waiter' = up on the right palm.
 const CARRY_BY_MODE = { air: 'waiter', doubleJump: 'waiter', wallKick: 'waiter', wallSlide: 'waiter', dash: 'keep',
   vault: 'waiter', mantle: 'waiter', water: 'waiter', slide: 'low', roll: 'low', stumble: 'low', crouch: 'low',
-  brake: 'keep', bike: 'none', stunned: 'none', climb: 'waiter' };
+  brake: 'keep', bike: 'none', stunned: 'none', climb: 'waiter', wallRun: 'waiter' };
 
 const FIDGETS = ['lookAround', 'checkWatch', 'boxSpin', 'stretch'];
 const FIDGET_TIME = { lookAround: 2.0, checkWatch: 1.5, boxSpin: 1.5, stretch: 2.0 };
@@ -217,9 +220,11 @@ export class CharacterAnimator {
   event(type, value) {
     switch (type) {
       case 'jump':
+      case 'wallRunJump':
         this.jumpT = 0;
         this.jumped = true;
         this.addEnv('stretchY', 0.10, 0.12);
+        if (type === 'wallRunJump') this.react('determined', 0.6);
         break;
       case 'slideJump':
         this.jumpT = 0;
@@ -699,6 +704,26 @@ export class CharacterAnimator {
         lerpPose(A, this.start, P.slide, w);
         A.bodyRoll -= clamp(this.yawRate * Math.max(this.speed, 4) / 60, -14, 14);  // lean into steering
         A.headYaw += clamp(this.yawRate * 0.08, -15, 15);
+        break;
+      }
+      case 'wallRun': {
+        // Running along a wall: the run cycle, with the whole body tilted away from the
+        // wall so the feet press on it (the hips roll; the legs swing towards the wall).
+        L.speed = Math.max(this.speed, 7);
+        L.accelFwd = 0;
+        L.yawRateDeg = 0;
+        L.slopeDeg = 0;
+        L.shuffle = 0;
+        locomotionPose(A, L, dt);
+        const side = d.wallRunSide || 1;
+        const k = ease.outCubic(Math.min(1, this.modeT / 0.12));
+        A.bodyRoll += 34 * side * k;
+        A.spineSide -= 10 * side * k;
+        A.headTilt -= 12 * side * k;
+        A.spineFwd += 4;
+        // The arm on the wall side reaches out to it now and then.
+        if (side > 0) A.shoulderOutL += 18 * k;
+        else A.shoulderOutR += 18 * k;
         break;
       }
       case 'climb': {
@@ -1419,7 +1444,7 @@ export class CharacterAnimator {
       else if (this.fallTime > 1) e = 'shocked';
       else if (this.aimOn || this.upper || this.catchOn) e = 'focused';
       else if (this.fidget && !this.fidget.cancel) e = this.fidget.name === 'boxSpin' || this.fidget.name === 'stretch' ? 'happy' : this.fidget.name === 'checkWatch' ? 'focused' : 'neutral';
-      else if (m === 'slide' || m === 'dash' || m === 'wallKick' || m === 'doubleJump' || d.animeRun || this.speed > 12) e = 'determined';
+      else if (m === 'slide' || m === 'dash' || m === 'wallKick' || m === 'doubleJump' || m === 'wallRun' || d.animeRun || this.speed > 12) e = 'determined';
       else if (this.speed > 5 || m === 'air' || m === 'wallSlide' || m === 'vault' || m === 'mantle' || m === 'roll' || m === 'climb') e = 'focused';
       else e = 'neutral';
     }

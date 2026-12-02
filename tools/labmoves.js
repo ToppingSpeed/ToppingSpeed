@@ -409,6 +409,49 @@ export const MOVES = [
     },
   },
   {
+    id: 'wallRun', name: 'Wall run (wall on the left), jump off', dur: 2.6,
+    obstacles: [{ min: [0.45, 0, 1.5], max: [0.85, 5, 14], colour: 0xb5523b }],
+    step(s, dt, emit) {
+      if (s.state === 'ground' && !s.jumped) {
+        ground(s, dt, 10);
+        move(s, dt);
+        if (s.t > 0.35) { s.jumped = true; jump(s, emit); }
+        return;
+      }
+      if (s.state === 'air' && !s.ran && s.z > 2.2) {
+        s.ran = true;
+        s.state = 'wallRun';
+        s.wallRunSide = 1;
+        s.runStart = s.t;
+        s.vy = Math.min(5.5, Math.max(2.5, s.vy));
+        emit('wallRun', 1);
+      }
+      if (s.state === 'wallRun') {
+        const vy0 = s.vy;
+        s.vy -= 6 * dt;
+        s.y += (vy0 + s.vy) * 0.5 * dt;
+        move(s, dt);
+        if (s.t - s.runStart > 1.0) {
+          // Jump off: away from the wall (-x), keeping the speed along it.
+          s.state = 'air';
+          s.vy = 10;
+          s.offX = -7;
+          emit('wallRunJump', 0);
+        }
+        return;
+      }
+      if (s.state === 'air') {
+        fly(s, dt);
+        move(s, dt);
+        if (s.offX) s.x += s.offX * dt;
+        landed(s, emit);
+        return;
+      }
+      ground(s, dt, 6);
+      move(s, dt);
+    },
+  },
+  {
     id: 'trampoline', name: 'Trampoline bounce (2x jump height)', dur: 2.4,
     obstacles: [{ min: [-1.0, 0, 2.0], max: [1.0, 0.42, 4.0], colour: 0x2a9d8f }],
     step(s, dt, emit) {
@@ -531,6 +574,7 @@ export function driverFrom(s, d) {
   d.plantY = s.plantY;
   d.plantZ = s.plantZ;
   d.climbDist = s.climbDist || 0;
+  d.wallRunSide = s.wallRunSide || 1;
   return d;
 }
 

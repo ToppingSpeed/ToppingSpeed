@@ -3,8 +3,8 @@
 // run as a state machine at the fixed 60 Hz step. Every number is in CONFIG.PLAYER.
 //
 // States: ground (run, idle, crouch walk), air (jumps, wall slide), slide, dash,
-// vault, mantle, roll, stumble (hard landing), splat, water and climb (ladders and
-// drainpipes, Phase 3). Colliders with a `bounce` (awnings, trampolines) launch you.
+// vault, mantle, roll, stumble (hard landing), splat, water, climb (ladders and
+// drainpipes) and wallRun. Colliders with a `bounce` (awnings, trampolines) launch you.
 // Other systems listen with player.on((type, value) => ...); see PEVENT.
 
 import { CONFIG } from '../config.js';
@@ -26,6 +26,7 @@ export const PSTATE = Object.freeze({
   SPLAT: 'splat',
   WATER: 'water',
   CLIMB: 'climb',           // on a ladder or drainpipe
+  WALL_RUN: 'wallRun',      // running along a wall
 });
 
 export const PEVENT = Object.freeze({
@@ -51,6 +52,9 @@ export const PEVENT = Object.freeze({
   BOUNCE_PAD: 'bouncePad',  // launched by an awning or trampoline; value: launch speed (m/s)
   CLIMB: 'climb',           // grabbed a ladder or drainpipe; value: its kind
   CLIMB_END: 'climbEnd',    // let go of it (value: 'top', 'jump', 'drop' or 'bottom')
+  WALL_RUN: 'wallRun',      // started running along a wall (value: +1 wall on the left, -1 on the right)
+  WALL_RUN_JUMP: 'wallRunJump', // jumped off a wall run
+  WALL_RUN_END: 'wallRunEnd',// left it (value: 'edge', 'time', 'drop', 'land', 'blocked' or 'dash')
 });
 
 function clamp(v, lo, hi) {
@@ -187,6 +191,17 @@ export class Player {
     // Visual helpers for the rig.
     this.stepVisual = 0;     // m, eases out after step-ups
 
+    // Wall run.
+    this.wallRunTime = 0;
+    this.wallRunNx = 0;          // the wall's normal (points away from it)
+    this.wallRunNz = 0;
+    this.wallRunDirX = 0;        // the way you run along it
+    this.wallRunDirZ = 0;
+    this.wallRunSpeed = 0;
+    this.wallRunSide = 1;        // +1: wall on your left, -1: on your right
+    this.lastRunCollider = null; // can't run the same wall twice in one airtime
+    this.canWallRun = P.wallRun.enabled; // Phase 6 can make it an unlock
+
     // Ladders and drainpipes (Phase 3).
     this.climb = null;           // the climbable you're on
     this.climbCooldown = 0;      // s before climbIgnore can be grabbed again
@@ -307,6 +322,7 @@ export class Player {
     this.stepVisual = 0;
     this.climb = null;
     this.climbSpeed = 0;
+    this.lastRunCollider = null;
     this.refreshAirMoves();
     this.loseSprint();
     this.safeX = x;
@@ -384,6 +400,7 @@ export class Player {
       case PSTATE.SPLAT: this.updateSplat(); break;
       case PSTATE.WATER: this.updateWater(dt); break;
       case PSTATE.CLIMB: this.updateClimb(dt, a); break;
+      case PSTATE.WALL_RUN: this.updateWallRun(dt, a); break;
     }
 
     // Walked, slid or rolled onto a trampoline: up you go.
@@ -656,6 +673,17 @@ export class Player {
       return;
     }
 
+    if (this.jumpBuffer <= 0 && this.tryWallRun(a)) {
+      this.updateWallRun(dt, a);
+      return;
+    }
+
+    // Holding the stick forward in the air still builds the sprint.
+    if (P.sprint.airCounts && a.moveMag >= P.sprint.minStick && this.hSpeed >= P.runSpeed * P.sprint.minSpeedFraction) {
+      this.sprintTime += dt;
+      this.updateTopSpeed();
+    }
+
     if (this.jumpBuffer > 0) {
       if (this.coyote > 0) {
         this.groundJump();
@@ -747,13 +775,21 @@ export class Player {
     this.wallSliding = false;
     this.jumpCutArmed = false;
 
-    if (impact > P.roll.neededAbove) {
-      if (this.rollArmTime <= P.roll.window) {
-        this.vx *= P.roll.keepSpeed;
-        this.vz *= P.roll.keepSpeed;
+    this.lastRunCollider = null;
+
+    const moving = this.hSpeed >= P.roll.autoMinSpeed;
+    if (impact > (moving ? P.roll.movingNeededAbove : P.roll.neededAbove)) {
+      const R = P.roll;
+      const timed = this.rollArmTime <= R.window;
+      // Moving fast, you roll out of a big drop by yourself (a timed roll keeps more).
+      const speedRoll = !timed && this.hSpeed >= R.autoMinSpeed && impact <= R.autoMaxImpact;
+      if (timed || speedRoll) {
+        const keep = timed ? R.keepSpeed : R.autoKeepSpeed;
+        this.vx *= keep;
+        this.vz *= keep;
         this.height = P.slideHeight;
         this.setState(PSTATE.ROLL);
-        this.emit(PEVENT.ROLL);
+        this.emit(PEVENT.ROLL, timed ? 'timed' : 'speed');
         return;
       }
       if (impact > P.splat.speed) {
@@ -979,6 +1015,8 @@ export class Player {
     const farZ = this.z + dirZ * speed * V.time;
     this.world.groundAt(farX, farZ, 0.05, top + 0.01, this._probe);
     this.vaultFarY = this._probe.found ? this._probe.height : this.y;
+    // A drop behind it (a roof edge, a railing): hop over and fly on.
+    this.vaultDrop = !this._probe.found || this.vaultFarY < this.y - V.dropAbove;
 
     this.moveFromY = this.y;
     this.vaultTop = top;
@@ -1008,6 +1046,15 @@ export class Player {
     this.vy = (targetY - this.y) / dt;
     this.move(dt, peak - 0.01);
     this.yaw = headingOf(this.moveDirX, this.moveDirZ);
+    if (this.vaultDrop && t >= 0.4) {
+      // Over the top with a drop beyond: leave it at full speed with a little hop.
+      this.vy = V.edgeHop;
+      this.grounded = false;
+      this.coyote = P.jump.coyoteTime;
+      this.setState(PSTATE.AIR);
+      this.releaseQueuedJump();
+      return;
+    }
     if (t >= 1) {
       this.vy = this.grounded ? 0 : -2;
       if (this.grounded) this.setState(PSTATE.GROUND);
@@ -1216,6 +1263,144 @@ export class Player {
     this.setState(PSTATE.AIR);
     if (B.onBounce) B.onBounce(Math.max(impact, this.hSpeed * 0.3));
     this.emit(PEVENT.BOUNCE_PAD, B.speed);
+  }
+
+  // ---------- Wall run ----------
+
+  // Jumped along a wall fast enough: start running on it.
+  tryWallRun(a) {
+    const WR = P.wallRun;
+    if (!this.canWallRun || this.kickLock > 0 || this.vy < WR.minEntryFall) return false;
+    const speed = this.hSpeed;
+    if (speed < WR.minSpeed) return false;
+    const w = this._wall;
+    if (!this.world.nearestWall(this.x, this.z, P.radius + WR.reach, this.y + 0.3, this.y + this.height - 0.1, w)) return false;
+    const nx = w.nx;
+    const nz = w.nz;
+    if (Math.abs(nx) < 0.97 && Math.abs(nz) < 0.97) return false;   // a corner, not a face
+    if (w.collider === this.lastRunCollider) return false;
+    if (topAt(w.collider, w.px, w.pz) < this.y + WR.minWallAbove) return false;
+    // Travelling along it (not into it, not away from it).
+    const tx = -nz;
+    const tz = nx;
+    const along = this.vx * tx + this.vz * tz;
+    const into = -(this.vx * nx + this.vz * nz);
+    if (Math.abs(along) < WR.minSpeed || into < -1) return false;
+    if (Math.atan2(Math.max(0, into), Math.abs(along)) > WR.maxAngle * DEG) return false;
+    // The stick mustn't be pulling away from it.
+    if (a.moveMag > 0.3 && a.moveX * nx + a.moveZ * nz > WR.pullAway) return false;
+    const dir = along >= 0 ? 1 : -1;
+    this.wallRunDirX = tx * dir;
+    this.wallRunDirZ = tz * dir;
+    this.wallRunNx = nx;
+    this.wallRunNz = nz;
+    this.wallRunSpeed = speed;
+    this.wallRunTime = 0;
+    this.lastRunCollider = w.collider;
+    // Which side is it on? Your left is (-cos yaw, -sin yaw) for the way you run.
+    const yaw = headingOf(this.wallRunDirX, this.wallRunDirZ);
+    const lx = -Math.cos(yaw);
+    const lz = -Math.sin(yaw);
+    this.wallRunSide = -(nx * lx + nz * lz) > 0 ? 1 : -1;
+    this.vy = clamp(this.vy, WR.entryUpMin, WR.entryUpMax);
+    this.wallSliding = false;
+    this.kickWaitActive = false;
+    this.jumpCutArmed = false;
+    this.yaw = yaw;
+    this.setState(PSTATE.WALL_RUN);
+    this.emit(PEVENT.WALL_RUN, this.wallRunSide);
+    return true;
+  }
+
+  updateWallRun(dt, a) {
+    const WR = P.wallRun;
+    const nx = this.wallRunNx;
+    const nz = this.wallRunNz;
+    const tx = this.wallRunDirX;
+    const tz = this.wallRunDirZ;
+    this.wallRunTime += dt;
+
+    // Jump: off the wall, keeping your speed along it. Double jump and air dash come back.
+    if (this.jumpBuffer > 0) {
+      const along = this.wallRunSpeed * WR.jumpKeepAlong;
+      this.vx = nx * WR.jumpAway + tx * along;
+      this.vz = nz * WR.jumpAway + tz * along;
+      this.vy = WR.jumpUp;
+      this.refreshAirMoves();
+      this.hasLastKick = true;
+      this.lastKickNx = nx;
+      this.lastKickNz = nz;
+      this.jumpBuffer = 0;
+      this.jumpCutArmed = false;
+      this.coyote = 0;
+      this.kickLock = WR.jumpLock;
+      this.wallTime = 99;
+      this.yaw = headingOf(this.vx, this.vz);
+      this.setState(PSTATE.AIR);
+      this.emit(PEVENT.WALL_RUN_JUMP);
+      return;
+    }
+    if (a.slide.pressed || (a.moveMag > 0.3 && a.moveX * nx + a.moveZ * nz > WR.pullAway)) {
+      this.endWallRun('drop', 1);
+      return;
+    }
+    if (a.dash.pressed && this.airDashes > 0) {
+      this.endWallRun('dash', 0);
+      this.startDash(a, true);
+      this.updateDash(dt, a);
+      return;
+    }
+
+    // Still a wall beside you? (Checked before moving; you're pulled in to it at first.)
+    const w = this.world;
+    const wall = this._wall;
+    const near = w.nearestWall(this.x, this.z, P.radius + WR.reach + 0.2, this.y + 0.3, this.y + this.height - 0.1, wall) &&
+      wall.nx * nx + wall.nz * nz > 0.9 && topAt(wall.collider, wall.px, wall.pz) >= this.y + 0.9;
+    if (!near) {
+      this.endWallRun('edge', 0);
+      return;
+    }
+    if (wall.collider !== this.lastRunCollider) this.lastRunCollider = wall.collider;
+    const gap = Math.max(0, wall.dist - P.radius);
+    const inSpeed = clamp(gap / 0.08, WR.stick, 14);
+
+    // 20% gravity, at your speed along the wall, pressed into it.
+    const vy0 = this.vy;
+    let vy1 = vy0 - P.gravity * WR.gravityScale * dt;
+    if (vy1 < -WR.maxFall) vy1 = -WR.maxFall;
+    const mid = (vy0 + vy1) * 0.5;
+    this.vy = mid;
+    this.vx = tx * this.wallRunSpeed - nx * inSpeed;
+    this.vz = tz * this.wallRunSpeed - nz * inSpeed;
+    this.move(dt, -Infinity);
+    if (this.vy === mid) this.vy = vy1;
+    this.yaw = headingOf(tx, tz);
+
+    if (this.landedThisStep || this.grounded) {
+      this.vx = tx * this.wallRunSpeed;
+      this.vz = tz * this.wallRunSpeed;
+      this.emit(PEVENT.WALL_RUN_END, 'land');
+      this.setState(PSTATE.AIR);
+      this.land();
+      return;
+    }
+    // Ran into something ahead (a corner)?
+    for (let i = 0; i < w.contactCount; i++) {
+      const c = w.contacts[i];
+      if (c.nx * tx + c.nz * tz < -0.5) {
+        this.endWallRun('blocked', 0);
+        return;
+      }
+    }
+    if (this.wallRunTime >= WR.time) this.endWallRun('time', 1);
+  }
+
+  // Leaves a wall run into the air, keeping your speed (push: m/s out from the wall).
+  endWallRun(how, push) {
+    this.vx = this.wallRunDirX * this.wallRunSpeed + this.wallRunNx * push;
+    this.vz = this.wallRunDirZ * this.wallRunSpeed + this.wallRunNz * push;
+    this.setState(PSTATE.AIR);
+    this.emit(PEVENT.WALL_RUN_END, how);
   }
 
   // ---------- Climbing: ladders and drainpipes ----------
@@ -1470,7 +1655,11 @@ export class Player {
     const g = P.gravity;
     const v2 = this.vy * this.vy + 2 * g * h;
     const impact = Math.min(Math.sqrt(v2), P.maxFallSpeed);
-    if (impact <= P.roll.neededAbove) return;
+    const R = P.roll;
+    // Moving fast, small drops are fine and big ones roll by themselves: the ring only
+    // lights when a timed roll would actually save you.
+    const moving = this.hSpeed >= R.autoMinSpeed;
+    if (impact <= (moving ? Math.max(R.movingNeededAbove, R.autoMaxImpact) : R.neededAbove)) return;
     const tImpact = (this.vy + Math.sqrt(v2)) / g;
     this.rollWarning = tImpact <= P.roll.ringLeadTime;
   }

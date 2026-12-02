@@ -61,7 +61,7 @@ export function fz(f, u, out) {
 }
 
 // Axis-aligned world box from face-local ranges.
-function faceBounds(f, ua, ub, oa, ob) {
+export function faceBounds(f, ua, ub, oa, ob) {
   const xa = fx(f, ua, oa), xb = fx(f, ub, ob);
   const za = fz(f, ua, oa), zb = fz(f, ub, ob);
   return [Math.min(xa, xb), Math.min(za, zb), Math.max(xa, xb), Math.max(za, zb)];
@@ -109,6 +109,7 @@ export class CityKit {
     this.awnings = [];      // { x, y, z, yaw, width, colour, collider }
     this.trampolines = [];  // { x, y, z, collider }
     this.trees = [];        // { x, y, z, scale, seed }
+    this.billboards = [];   // { x, y, z, yaw, w, h, design } rooftop ads (objects.js makeBillboards)
     this.doors = [];        // delivery doors (data, see addDoor)
     this.hideSpots = [];    // { x, y, z, kind } (Phase 5)
     this.teleports = [];    // debug panel
@@ -237,7 +238,7 @@ export class CityKit {
     }
     // Parapet round the roof edge: a lip to vault and kick off.
     if (o.parapet > 0) {
-      const p = o.parapet;
+      const p = Math.min(o.parapet, CC.parapetMax);
       const t = CC.downtown.parapetThickness;
       const cap = shade(wall, 0.8);
       b.box(o.x0, top, o.z0, o.x1, top + p, o.z0 + t, 'city', { colour: cap, tag: 'parapet' });
@@ -682,5 +683,258 @@ export class CityKit {
     this.trampolines.push(rec);
     this.mapDisc(x, z, T.radius, 0x2a9d8f, 3);
     return rec;
+  }
+
+  // ---------- Phase 3 extras: building variety and rooftop routes ----------
+
+  // A pitched (gable) roof over a world box, ridge along x (alongX) or z. You collide
+  // with two wedges and see thin sloped slabs with wall-coloured gable ends.
+  gableRoof(x0, z0, x1, z1, yE, rise, alongX, wallColour, roofColour, opts) {
+    const o = opts || {};
+    const b = this.b;
+    const ov = o.overhang === undefined ? 0.45 : o.overhang;
+    const ovs = o.sideOverhang === undefined ? 0.3 : o.sideOverhang;
+    const th = 0.16;
+    // Work in (a, d): a along the ridge, d across it.
+    const a0 = alongX ? x0 : z0, a1 = alongX ? x1 : z1;
+    const d0 = alongX ? z0 : x0, d1 = alongX ? z1 : x1;
+    const W = (a, d, y) => (alongX ? [a, y, d] : [d, y, a]);
+    const dm = (d0 + d1) / 2;
+    const yR = yE + rise;
+    const slope = rise / (dm - d0);
+    const yEo = yE - ov * slope;
+    const A0 = a0 - ovs, A1 = a1 + ovs;
+    const D0 = d0 - ov, D1 = d1 + ov;
+    const batch = b._batch('city', (x0 + x1) / 2, (z0 + z1) / 2);
+    const across = (k) => (alongX ? [0, 0, k] : [k, 0, 0]);
+    const lengthwise = (k) => (alongX ? [k, 0, 0] : [0, 0, k]);
+    b._setColour(roofColour);
+    for (const [dEdge, out] of [[D0, -1], [D1, 1]]) {
+      const t0 = W(A0, dEdge, yEo), t1 = W(A1, dEdge, yEo), t2 = W(A1, dm, yR), t3 = W(A0, dm, yR);
+      b._quad(batch, t0, t1, t2, t3, 0, 1, 0);
+      const u0 = W(A0, dEdge, yEo - th), u1 = W(A1, dEdge, yEo - th), u2 = W(A1, dm, yR - th), u3 = W(A0, dm, yR - th);
+      b._quad(batch, u0, u1, u2, u3, 0, -1, 0);
+      const ac = across(out);
+      b._quad(batch, t0, t1, u1, u0, ac[0], 0, ac[2]);
+      const l0 = lengthwise(-1), l1 = lengthwise(1);
+      b._quad(batch, t0, t3, u3, u0, l0[0], 0, l0[2]);
+      b._quad(batch, t1, t2, u2, u1, l1[0], 0, l1[2]);
+    }
+    // Ridge cap.
+    const rc = alongX ? [A0, dm - 0.13, A1, dm + 0.13] : [dm - 0.13, A0, dm + 0.13, A1];
+    b.box(rc[0], yR - 0.12, rc[1], rc[2], yR + 0.1, rc[3], 'city', { colour: shade(roofColour, 0.75), collide: false });
+    // Gable ends (wall colour).
+    b._setColour(wallColour);
+    const g0 = lengthwise(-1), g1 = lengthwise(1);
+    b._tri(batch, W(a0, d0, yE), W(a0, d1, yE), W(a0, dm, yR - 0.05), g0[0], 0, g0[2]);
+    b._tri(batch, W(a1, d0, yE), W(a1, d1, yE), W(a1, dm, yR - 0.05), g1[0], 0, g1[2]);
+    // Colliders: two wedges meeting at the ridge.
+    if (alongX) {
+      b.ramp(A0, yEo - 0.35, D0, A1, yR, dm, RISE.POS_Z, null, { lowY: yEo, tag: 'roof' });
+      b.ramp(A0, yEo - 0.35, dm, A1, yR, D1, RISE.NEG_Z, null, { lowY: yEo, tag: 'roof' });
+    } else {
+      b.ramp(D0, yEo - 0.35, A0, dm, yR, A1, RISE.POS_X, null, { lowY: yEo, tag: 'roof' });
+      b.ramp(dm, yEo - 0.35, A0, D1, yR, A1, RISE.NEG_X, null, { lowY: yEo, tag: 'roof' });
+    }
+    return { ridgeY: yR, eaveY: yEo };
+  }
+
+  // Sawtooth roof (a warehouse): teeth that rise towards +a and drop back down behind
+  // a glazed face. Run up them and launch off the top. alongX: teeth run along x.
+  sawtoothRoof(bld, alongX, colour) {
+    const b = this.b;
+    const a0 = alongX ? bld.x0 : bld.z0, a1 = alongX ? bld.x1 : bld.z1;
+    const c0 = alongX ? bld.z0 : bld.x0, c1 = alongX ? bld.z1 : bld.x1;
+    const n = Math.max(2, Math.round((a1 - a0) / 4.5));
+    const len = (a1 - a0) / n;
+    const rise = 1.6;
+    const y = bld.roofY;
+    for (let k = 0; k < n; k++) {
+      const s0 = a0 + len * k, s1 = s0 + len;
+      if (alongX) b.ramp(s0, y, c0, s1, y + rise, c1, RISE.POS_X, 'city', { colour, tag: 'sawtooth roof' });
+      else b.ramp(c0, y, s0, c1, y + rise, s1, RISE.POS_Z, 'city', { colour, tag: 'sawtooth roof' });
+      // Glazing on the steep face.
+      const f = alongX ? faceOf({ x0: s1 - 0.01, z0: c0, x1: s1, z1: c1, y0: y, top: y + rise }, 'e')
+        : faceOf({ x0: c0, z0: s1 - 0.01, x1: c1, z1: s1, y0: y, top: y + rise }, 's');
+      this.windows.push({ x: fx(f, (c0 + c1) / 2, 0.03), y: y + rise / 2, z: fz(f, (c0 + c1) / 2, 0.03), yaw: f.yaw, w: c1 - c0 - 0.6, h: rise - 0.3, tint: 0xcfe8ff });
+    }
+    bld.roofY = y + rise;
+    bld.parapetTop = y + rise;
+    bld.noRoofProps = true;
+  }
+
+  // Shed roof: one slope rising across the building towards a street (a launch ramp).
+  // rise: towards 'n', 's', 'e' or 'w'.
+  shedRoof(bld, towards, rise, colour) {
+    const y = bld.roofY;
+    const R = { e: RISE.POS_X, w: RISE.NEG_X, s: RISE.POS_Z, n: RISE.NEG_Z }[towards];
+    this.b.ramp(bld.x0, y, bld.z0, bld.x1, y + rise, bld.z1, R, 'city', { colour, tag: 'shed roof' });
+    bld.parapetTop = y + rise;
+    bld.noRoofProps = true;
+  }
+
+  // A balcony on a face (a foothold): slab, front and side rails. floorY: its floor.
+  balcony(f, u, floorY, width, colour) {
+    if (overlaps(f.used, u - width / 2 - 0.2, u + width / 2 + 0.2, floorY - 0.3, floorY + 2.4)) return false;
+    const b = this.b;
+    const D = 1.1;
+    const s = faceBounds(f, u - width / 2, u + width / 2, 0, D);
+    b.box(s[0], floorY - 0.15, s[1], s[2], floorY, s[3], 'city', { colour: colour || 0x8a8594, tag: 'balcony', skip: hidden(f).replace('b', '') });
+    const rail = 0x2b2d42;
+    const fr = faceBounds(f, u - width / 2, u + width / 2, D - 0.06, D);
+    b.box(fr[0], floorY, fr[1], fr[2], floorY + 0.95, fr[3], 'city', { colour: rail, tag: 'balcony rail', skip: 'b' });
+    for (const side of [-1, 1]) {
+      const sr = faceBounds(f, u + side * width / 2 - 0.03, u + side * width / 2 + 0.03, 0, D);
+      b.box(sr[0], floorY, sr[1], sr[2], floorY + 0.95, sr[3], 'city', { colour: rail, collide: false, skip: 'b' + hidden(f)[0] });
+    }
+    // A door out onto it (a tall window).
+    this.addWindow(f, u, floorY + 0.1, 1.1, 2.0, 0xe8f4ff);
+    f.used.push([u - width / 2 - 0.1, u + width / 2 + 0.1, floorY - 0.2, floorY + 2.3]);
+    return true;
+  }
+
+  // Horizontal bands at each storey (visual).
+  beltCourses(bld, y0, y1, step, colour) {
+    const t = 0.07;
+    for (let y = y0; y < y1 - 0.5; y += step) {
+      this.b.box(bld.x0 - t, y, bld.z0 - t, bld.x1 + t, y + 0.18, bld.z1 + t, 'city', { colour, collide: false });
+    }
+  }
+
+  // Vertical strips at the corners (visual).
+  pilasters(bld, colour) {
+    const t = 0.1;
+    const w = 0.5;
+    const ya = bld.y0 + 0.8, yb = bld.roofY - 0.2;
+    for (const [x, z] of [[bld.x0, bld.z0], [bld.x1, bld.z0], [bld.x0, bld.z1], [bld.x1, bld.z1]]) {
+      const sx = x === bld.x0 ? 1 : -1;
+      const sz = z === bld.z0 ? 1 : -1;
+      this.b.box(Math.min(x - sx * t, x + sx * w), ya, Math.min(z - sz * t, z + sz * w), Math.max(x - sx * t, x + sx * w), yb, Math.max(z - sz * t, z + sz * w), 'city', { colour, collide: false, skip: 'b' });
+    }
+  }
+
+  // A rooftop billboard on legs, with a catwalk along its foot (stand on it, wall-run the board).
+  billboard(x, y, z, yaw, w, design) {
+    const b = this.b;
+    const H = 3.2;
+    const legH = 2.2;
+    const alongX = Math.abs(Math.sin(yaw)) < 0.5;           // facing north or south: runs along x
+    const fxn = Math.sin(yaw), fzn = -Math.cos(yaw);
+    const hw = w / 2;
+    const bx0 = alongX ? x - hw : x - 0.15, bx1 = alongX ? x + hw : x + 0.15;
+    const bz0 = alongX ? z - 0.15 : z - hw, bz1 = alongX ? z + 0.15 : z + hw;
+    b.box(bx0, y + legH, bz0, bx1, y + legH + H, bz1, 'city', { colour: 0x2b2d42, tag: 'billboard' });
+    for (const s of [-0.7, 0.7]) {
+      const lx = alongX ? x + s * hw : x - fxn * 0.6;
+      const lz = alongX ? z - fzn * 0.6 : z + s * hw;
+      b.box(lx - 0.12, y, lz - 0.12, lx + 0.12, y + legH, lz + 0.12, 'city', { colour: 0x3d405b, collide: false });
+    }
+    // Catwalk in front of the board, at its foot.
+    const cx0 = alongX ? x - hw : Math.min(x + fxn * 0.15, x + fxn * 1.1);
+    const cx1 = alongX ? x + hw : Math.max(x + fxn * 0.15, x + fxn * 1.1);
+    const cz0 = alongX ? Math.min(z + fzn * 0.15, z + fzn * 1.1) : z - hw;
+    const cz1 = alongX ? Math.max(z + fzn * 0.15, z + fzn * 1.1) : z + hw;
+    b.box(cx0, y + legH - 0.12, cz0, cx1, y + legH, cz1, 'city', { colour: 0x6c7086, tag: 'billboard catwalk' });
+    this.billboards.push({ x: x + fxn * 0.17, y: y + legH + H / 2, z: z + fzn * 0.17, yaw, w: w - 0.2, h: H - 0.2, design });
+    this.mapRect(Math.min(bx0, cx0), Math.min(bz0, cz0), Math.max(bx1, cx1), Math.max(bz1, cz1), 0xffc93c, 3);
+  }
+
+  // An antenna mast with a dish (visual).
+  antenna(x, y, z, h) {
+    const b = this.b;
+    b.box(x - 0.06, y, z - 0.06, x + 0.06, y + h, z + 0.06, 'city', { colour: 0x8a8f99, collide: false, skip: 'b' });
+    b.box(x - 0.6, y + h * 0.7, z - 0.03, x + 0.6, y + h * 0.7 + 0.05, z + 0.03, 'city', { colour: 0x8a8f99, collide: false });
+    b.box(x - 0.03, y + h * 0.85, z - 0.45, x + 0.03, y + h * 0.85 + 0.05, z + 0.45, 'city', { colour: 0x8a8f99, collide: false });
+    const dish = new THREE.ConeGeometry(0.45, 0.3, 8, 1, true);
+    dish.rotateZ(Math.PI / 2 + 0.5);
+    dish.translate(x + 0.4, y + 0.6, z);
+    this.b.geometry(dish, 'city', 0xe8e2d0);
+  }
+
+  // A low glass skylight (step onto it).
+  skylight(x0, z0, x1, z1, y) {
+    this.b.box(x0, y, z0, x1, y + 0.32, z1, 'city', { colour: 0x9fd4f5, tag: 'skylight', noBottom: true });
+    this.b.box(x0 - 0.06, y, z0 - 0.06, x1 + 0.06, y + 0.12, z1 + 0.06, 'city', { colour: 0x6c7086, collide: false, noBottom: true });
+  }
+
+  // Roof garden planters (0.4 m: step onto them) with a small tree.
+  planter(x0, z0, x1, z1, y, withTree) {
+    this.b.box(x0, y, z0, x1, y + 0.4, z1, 'city', { colour: 0x9c6b45, tag: 'planter', noBottom: true });
+    this.b.rect(x0 + 0.08, z0 + 0.08, x1 - 0.08, z1 - 0.08, y + 0.42, 'city', 0x5d9a4b);
+    if (withTree) this.tree((x0 + x1) / 2, y + 0.4, (z0 + z1) / 2, 0.55);
+  }
+
+  // A plank or steel catwalk between two roofs (a ramp if the ends differ in height).
+  // Runs from (xa, za) at height ya to (xb, zb) at yb, axis-aligned. kind: 'plank' | 'catwalk'.
+  bridge(xa, za, ya, xb, zb, yb, width, kind) {
+    const b = this.b;
+    const alongX = Math.abs(xb - xa) >= Math.abs(zb - za);
+    const hw = width / 2;
+    const lo = Math.min(ya, yb), hi = Math.max(ya, yb);
+    const deck = kind === 'plank' ? 0x9c6b45 : 0x6c7086;
+    const x0 = alongX ? Math.min(xa, xb) : xa - hw, x1 = alongX ? Math.max(xa, xb) : xa + hw;
+    const z0 = alongX ? za - hw : Math.min(za, zb), z1 = alongX ? za + hw : Math.max(za, zb);
+    const t = kind === 'plank' ? 0.12 : 0.18;
+    if (hi - lo < 0.05) {
+      b.box(x0, lo - t, z0, x1, lo, z1, 'city', { colour: deck, tag: kind });
+    } else {
+      // Rises towards the higher end.
+      const highAtMax = alongX ? (xb > xa ? yb > ya : ya > yb) : (zb > za ? yb > ya : ya > yb);
+      const rise = alongX ? (highAtMax ? RISE.POS_X : RISE.NEG_X) : (highAtMax ? RISE.POS_Z : RISE.NEG_Z);
+      b.ramp(x0, lo - t, z0, x1, hi, z1, rise, 'city', { lowY: lo, colour: deck, tag: kind });
+    }
+    if (kind === 'catwalk') {
+      // Thin side rails (visual; at waist height they'd only snag you).
+      const rail = 0x2b2d42;
+      for (const s of [-1, 1]) {
+        if (alongX) {
+          const zz = za + s * (hw - 0.03);
+          const pa = [x0, zz], pb = [x1, zz];
+          const g = new THREE.BufferGeometry();
+          const ya0 = (xa < xb ? ya : yb) + 0.95, yb0 = (xa < xb ? yb : ya) + 0.95;
+          g.setAttribute('position', new THREE.Float32BufferAttribute([pa[0], ya0, pa[1] - 0.03, pb[0], yb0, pb[1] - 0.03, pb[0], yb0 - 0.08, pb[1] - 0.03, pa[0], ya0 - 0.08, pa[1] - 0.03], 3));
+          g.setIndex([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]);
+          this.b.geometry(g, 'city', rail);
+          for (let p = x0 + 0.5; p < x1; p += 2) {
+            const k = (p - Math.min(xa, xb)) / Math.max(0.01, Math.abs(xb - xa));
+            const yy = (xa < xb ? ya : yb) + ((xa < xb ? yb : ya) - (xa < xb ? ya : yb)) * k;
+            b.box(p - 0.03, yy, zz - 0.03, p + 0.03, yy + 0.95, zz + 0.03, 'city', { colour: rail, collide: false, skip: 'b' });
+          }
+        } else {
+          const xx = xa + s * (hw - 0.03);
+          const ya0 = (za < zb ? ya : yb) + 0.95, yb0 = (za < zb ? yb : ya) + 0.95;
+          const g = new THREE.BufferGeometry();
+          g.setAttribute('position', new THREE.Float32BufferAttribute([xx - 0.03, ya0, z0, xx - 0.03, yb0, z1, xx - 0.03, yb0 - 0.08, z1, xx - 0.03, ya0 - 0.08, z0], 3));
+          g.setIndex([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]);
+          this.b.geometry(g, 'city', rail);
+          for (let p = z0 + 0.5; p < z1; p += 2) {
+            const k = (p - Math.min(za, zb)) / Math.max(0.01, Math.abs(zb - za));
+            const yy = (za < zb ? ya : yb) + ((za < zb ? yb : ya) - (za < zb ? ya : yb)) * k;
+            b.box(xx - 0.03, yy, p - 0.03, xx + 0.03, yy + 0.95, p + 0.03, 'city', { colour: rail, collide: false, skip: 'b' });
+          }
+        }
+      }
+    }
+    this.mapRect(x0, z0, x1, z1, kind === 'plank' ? 0x9c6b45 : 0x8a8f99, 3);
+  }
+
+  // A roller-shutter door (warehouses), visual.
+  shutter(f, u, y, w, h) {
+    const r = faceBounds(f, u - w / 2, u + w / 2, 0, 0.06);
+    this.b.box(r[0], y, r[1], r[2], y + h, r[3], 'city', { colour: 0xb9b3bd, collide: false, skip: hidden(f) });
+    for (let yy = y + 0.3; yy < y + h; yy += 0.35) {
+      const rr = faceBounds(f, u - w / 2, u + w / 2, 0.06, 0.08);
+      this.b.box(rr[0], yy, rr[1], rr[2], yy + 0.04, rr[3], 'city', { colour: 0x8a8594, collide: false, skip: hidden(f) });
+    }
+    const hd = faceBounds(f, u - w / 2 - 0.15, u + w / 2 + 0.15, 0, 0.3);
+    this.b.box(hd[0], y + h, hd[1], hd[2], y + h + 0.35, hd[3], 'city', { colour: 0x6c7086, collide: false, skip: hidden(f) });
+    f.used.push([u - w / 2 - 0.3, u + w / 2 + 0.3, y, y + h + 0.4]);
+  }
+
+  // A flat entrance canopy (a step to the first floor), visual and solid.
+  canopy(f, u, y, w) {
+    const r = faceBounds(f, u - w / 2, u + w / 2, 0, 1.6);
+    this.b.box(r[0], y + 2.9, r[1], r[2], y + 3.1, r[3], 'city', { colour: 0x3d405b, tag: 'canopy' });
+    f.used.push([u - w / 2, u + w / 2, y + 2.7, y + 3.3]);
   }
 }

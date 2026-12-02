@@ -8,7 +8,7 @@
 
 import * as THREE from '../../../lib/three.module.js';
 import { CONFIG } from '../../config.js';
-import { faceOf, fx, fz, shade } from '../citykit.js';
+import { faceOf, fx, fz, shade, faceBounds } from '../citykit.js';
 
 const CC = CONFIG.CITY;
 const COL = CC.colours;
@@ -22,6 +22,15 @@ const SLABS = [[-320, -284], [-276, -244], [-236, -204], [-196, -164], [-156, -1
 const NS_NAMES = ['Anchovy Street', 'Calzone Street', 'Garlic Street', 'Olive Street', 'Provolone Street', 'Rocket Street', 'Mozzarella Way'];
 const EW_NAMES = ['Fennel Street', 'Caper Street', 'Ricotta Row', 'Salami Street', 'Truffle Street', 'Chilli Street', 'Pepperoni Parkway'];
 const SHOPS = ['BAKERY', 'COMICS', 'HARDWARE', 'FLOWERS', 'BARBER', 'RECORDS', 'NOODLES', 'GROCER'];
+
+// Building styles and how often each turns up.
+const STYLES = [['tenement', 4], ['terrace', 3], ['stepped', 2], ['warehouse', 1.4], ['office', 2], ['shop', 1.6]];
+const PALETTE = {
+  brick: D.colours,
+  painted: [0xe9c46a, 0xf4a261, 0x8fb8de, 0xa8dadc, 0xcdb4db, 0xb5e48c, 0xffd6a5, 0xf1faee, 0xe5989b],
+  concrete: [0xd8d3c8, 0xbfc5cc, 0xa3b1bf, 0xe0c9a6, 0xc9d6df, 0x9aa5b1],
+  metal: [0x8d99ae, 0x6c7a89, 0xa3a59b, 0x7d8597, 0x5f7470],
+};
 
 // Street names for a building face, by the side it faces (null at the city wall).
 function streetFor(f, slab) {
@@ -158,11 +167,34 @@ export function buildDowntown(kit) {
     }
   }
 
-  // ---------- Pass 1: buildings ----------
+  // ---------- Pass 1: buildings, in six styles ----------
+  // Each block has its own typical height, so neighbours step up and down by a few
+  // metres (a jump and a mantle) rather than towering over each other.
+  const pick = (list) => list[Math.floor(R() * list.length)];
+  const clampH = (v) => Math.min(24, Math.max(9, Math.round(v * 2) / 2));
+  const styleOk = (st, rc) => {
+    const w = rc.x1 - rc.x0, d = rc.z1 - rc.z0;
+    if (st === 'terrace') return Math.max(w, d) >= 14 && Math.min(w, d) >= 6;
+    if (st === 'stepped') return Math.min(w, d) >= 11;
+    if (st === 'warehouse') return w * d >= 140;
+    return true;
+  };
+  const pickStyle = (rc) => {
+    let total = 0;
+    for (const [st, wt] of STYLES) if (styleOk(st, rc)) total += wt;
+    let x = R() * total;
+    for (const [st, wt] of STYLES) {
+      if (!styleOk(st, rc)) continue;
+      x -= wt;
+      if (x <= 0) return st;
+    }
+    return 'tenement';
+  };
   const buildings = [];
   const faces = [];
   for (const bl of blocks) {
     const r = bl.inner;
+    bl.base = 11 + R() * 9;
     let lay;
     if (bl.special === 'diner') {
       lay = { rects: [
@@ -181,26 +213,29 @@ export function buildDowntown(kit) {
       lay = layoutBlock(r, bl.kind, R);
     }
     bl.buildings = [];
-    for (const rc of lay.rects) {
-      let h = rc.h || Math.round((D.minHeight + R() * (D.maxHeight - D.minHeight)) * 2) / 2;
-      const colour = rc.diner ? 0xe9e2d0 : rc.mural ? 0x7a5c58 : D.colours[Math.floor(R() * D.colours.length)];
-      const bld = kit.building({
-        x0: rc.x0, z0: rc.z0, x1: rc.x1, z1: rc.z1, y0: K, h, colour,
-        parapet: rc.diner ? 0.4 : R() < 0.75 ? D.parapet : 0,
-        cornice: !rc.diner && R() < 0.6,
-        baseBand: rc.diner ? 0xe63946 : shade(colour, 0.7),
-        tag: 'downtown building',
-      });
-      bld.diner = !!rc.diner;
-      bld.mural = !!rc.mural;
+    const add = (o, extra) => {
+      const bld = kit.building(Object.assign({ y0: K, tag: 'downtown building' }, o));
+      Object.assign(bld, { style: 'tenement', diner: false, mural: false }, extra);
       bl.buildings.push(bld);
       buildings.push(bld);
+      return bld;
+    };
+    for (const rc of lay.rects) {
+      if (rc.h) {
+        // The landmarks' own buildings.
+        const colour = rc.diner ? 0xe9e2d0 : rc.mural ? 0x7a5c58 : pick(D.colours);
+        add({ x0: rc.x0, z0: rc.z0, x1: rc.x1, z1: rc.z1, h: rc.h, colour, parapet: rc.diner ? 0.35 : D.parapet,
+          cornice: !rc.diner, baseBand: rc.diner ? 0xe63946 : shade(colour, 0.7) }, { diner: !!rc.diner, mural: !!rc.mural });
+        continue;
+      }
+      const style = bl.special ? 'tenement' : pickStyle(rc);
+      buildStyle(kit, style, rc, bl, add, R, pick, clampH);
     }
     for (const fe of lay.fences) kit.chainFence(fe[0], fe[1], fe[2], fe[3], K);
     for (const bld of bl.buildings) {
       for (const side of ['n', 's', 'e', 'w']) {
         const f = bld.faces[side];
-        f.kind = classify(f, bld, bl.buildings, r);
+        f.kind = bld.tower ? 'tower' : classify(f, bld, bl.buildings.filter((o) => !o.tower), r);
         f.slab = bl.slab;
         f.street = f.kind === 'street' ? streetFor(f, bl.slab) : null;
         faces.push(f);
@@ -209,11 +244,12 @@ export function buildDowntown(kit) {
   }
 
   // ---------- Pass 2: plan fire escapes and pick the delivery doors ----------
-  const streetFaces = faces.filter((f) => f.kind === 'street' && f.street && !f.building.diner);
+  const streetFaces = faces.filter((f) => f.kind === 'street' && f.street && !f.building.diner && f.building.y0 === K);
   for (const f of streetFaces) {
     const len = f.u1 - f.u0;
     const bld = f.building;
-    if (len >= 11 && bld.roofY - bld.y0 >= 12 && !bld.mural && R() < D.fireEscapeChance) {
+    const style = bld.style === 'tenement' || bld.style === 'terrace';
+    if (style && len >= 11 && bld.roofY - bld.y0 >= 12 && !bld.mural && R() < D.fireEscapeChance) {
       f.escape = { u0: f.u0 + 1.2 + R() * (len - 2.4 - 8.4 - 0.4), floors: escapeFloors(bld) };
     }
   }
@@ -245,6 +281,9 @@ export function buildDowntown(kit) {
     windowFaces.push(f);
   }
 
+  // ---------- Rooftop routes: planks over alleys, catwalks over streets ----------
+  buildRoutes(kit, blocks, R);
+
   // ---------- Pass 3: dress every face ----------
   let doorNo = 0;
   let flatNo = 0;
@@ -254,6 +293,29 @@ export function buildDowntown(kit) {
     const len = f.u1 - f.u0;
     const top = bld.roofY;
     if (f.kind === 'party') continue;
+
+    if (f.kind === 'tower') {
+      // The tower above a podium: windows all the way up, a door and a ladder from the terrace.
+      const pod = bld.podium;
+      const flush = (f.side === 'n' && bld.z0 <= pod.z0 + 0.01) || (f.side === 's' && bld.z1 >= pod.z1 - 0.01) ||
+        (f.side === 'w' && bld.x0 <= pod.x0 + 0.01) || (f.side === 'e' && bld.x1 >= pod.x1 - 0.01);
+      if (!flush && !bld.hasLadder) {
+        bld.hasLadder = true;
+        kit.staticDoor(f, f.u0 + 1.6, bld.y0, { colour: 0x264653 });
+        kit.ladder(f, f.u1 - 1.2, bld.y0, top, bld.parapetTop, { name: 'terrace ladder' });
+      }
+      if (!flush && R() < 0.4) {
+        let u = f.u0 + 3 + R() * Math.max(0.5, len - 6);
+        let sg = 1;
+        for (let y = bld.y0 + 2.7; y + 0.7 < top - 1.2; y += D.storey) {
+          kit.acUnit(f, Math.max(f.u0 + 0.8, Math.min(f.u1 - 0.8, u)), y);
+          u += sg * 1.6;
+          sg = -sg;
+        }
+      }
+      kit.windowGrid(f, { fromY: bld.y0 + 1.0, toY: top - 0.8, colGap: bld.office ? 1.85 : 3.2, w: bld.office ? 1.7 : 1.3, margin: bld.office ? 0.6 : 1.2 });
+      continue;
+    }
 
     if (f.kind === 'street') {
       // Delivery door.
@@ -282,96 +344,114 @@ export function buildDowntown(kit) {
           kit.tp('Downtown: fire escape window ' + flatNo, fx(f, f.escape.u0 - 2, 3), bld.y0, fz(f, f.escape.u0 - 2, 3), f.yaw + Math.PI);
         }
       }
-      // Ground floor: shop fronts with doors, awnings and a few signs.
-      if (!bld.mural && !bld.diner) {
+      if (bld.style === 'warehouse') {
+        // Roller shutters, a loading dock, high strip windows.
+        const n = Math.max(1, Math.floor(len / 10));
+        for (let k = 0; k < n; k++) {
+          const u = f.u0 + (len / n) * (k + 0.5);
+          if (f.used.some((q) => u + 2.4 > q[0] && u - 2.4 < q[1] && q[2] < bld.y0 + 3)) continue;
+          kit.shutter(f, u, bld.y0, 4, 3.6);
+          if (R() < 0.5) {
+            const dk = faceBounds(f, u - 2.6, u + 2.6, 0, 1.6);
+            kit.b.box(dk[0], bld.y0, dk[1], dk[2], bld.y0 + 1.0, dk[3], 'city', { colour: 0x8c8594, tag: 'loading dock', noBottom: true });
+          }
+        }
+        kit.windowGrid(f, { fromY: top - 2.4, toY: top - 0.6, colGap: 2.6, w: 1.8, h: 1.1, margin: 1.0, tint: 0xdde6ee });
+      } else if (!bld.mural && !bld.diner && bld.y0 === K) {
+        // Shop fronts with doors, awnings and a few signs (offices: a glass entrance and a canopy).
+        if (bld.style === 'office' && !bld.entrance) {
+          bld.entrance = true;
+          const u = (f.u0 + f.u1) / 2;
+          kit.staticDoor(f, u - 0.6, bld.y0, { colour: 0x264653 });
+          kit.staticDoor(f, u + 0.6, bld.y0, { colour: 0x264653, noStep: true });
+          kit.canopy(f, u, bld.y0, 5);
+        }
         const units = Math.max(1, Math.floor(len / 9));
         const uw = len / units;
         for (let k = 0; k < units; k++) {
           const uc = f.u0 + uw * (k + 0.5);
           const du = uc - uw / 2 + 1.4;
-          if (!f.used.some((r) => du + 0.8 > r[0] && du - 0.8 < r[1] && r[2] < bld.y0 + 2.5)) {
+          if (bld.style !== 'office' && !f.used.some((q) => du + 0.8 > q[0] && du - 0.8 < q[1] && q[2] < bld.y0 + 2.5)) {
             kit.staticDoor(f, du, bld.y0, { colour: [0x2a9d8f, 0x264653, 0x6d597a, 0xe63946][Math.floor(R() * 4)], noStep: false });
           }
           const wu = uc + 0.9;
           const ww = Math.min(uw - 3.4, 5.5);
-          if (ww > 1.8 && !f.used.some((r) => wu + ww / 2 > r[0] && wu - ww / 2 < r[1] && r[2] < bld.y0 + 3.4 && r[3] > bld.y0 + 0.6)) {
+          if (ww > 1.8 && !f.used.some((q) => wu + ww / 2 > q[0] && wu - ww / 2 < q[1] && q[2] < bld.y0 + 3.4 && q[3] > bld.y0 + 0.6)) {
             kit.shopWindow(f, wu, ww, bld.y0 + 0.6, 2.6);
-            if (R() < D.awningChance) {
+            const awnChance = bld.style === 'shop' ? 0.9 : bld.style === 'office' ? 0.15 : D.awningChance;
+            if (R() < awnChance) {
               const aw = Math.min(ww + 0.6, 6);
-              if (!f.used.some((r) => wu + aw / 2 > r[0] && wu - aw / 2 < r[1] && r[2] < bld.y0 + 3.6 && r[3] > bld.y0 + 2.4)) {
-                kit.awning(f, wu, aw, bld.y0, [0xe63946, 0x2a9d8f, 0xffc93c, 0x264653, 0xf4a261][Math.floor(R() * 5)]);
+              if (!f.used.some((q) => wu + aw / 2 > q[0] && wu - aw / 2 < q[1] && q[2] < bld.y0 + 3.6 && q[3] > bld.y0 + 2.4)) {
+                kit.awning(f, wu, aw, bld.y0, [0xe63946, 0x2a9d8f, 0xffc93c, 0x264653, 0xf4a261, 0x6d597a][Math.floor(R() * 6)]);
               }
             }
-            if (shopNo < SHOPS.length && R() < 0.35 && len >= 10) {
+            if (shopNo < SHOPS.length && R() < (bld.style === 'shop' ? 0.7 : 0.3) && len >= 8) {
               const su = wu;
-              if (!f.used.some((r) => su + 2 > r[0] && su - 2 < r[1] && r[2] < bld.y0 + 4.4 && r[3] > bld.y0 + 3.4)) {
+              if (!f.used.some((q) => su + 2 > q[0] && su - 2 < q[1] && q[2] < bld.y0 + 4.4 && q[3] > bld.y0 + 3.4)) {
                 kit.textSign(f, su, bld.y0 + 3.95, 4, 0.8, SHOPS[shopNo++], 'shop', 0.06);
               }
             }
           }
         }
       }
-      // Drainpipe on a corner.
-      if (R() < D.drainpipeChance) {
-        const u = R() < 0.5 ? f.u0 + 0.35 : f.u1 - 0.35;
-        if (!f.used.some((r) => u + 0.4 > r[0] && u - 0.4 < r[1])) kit.drainpipe(f, u, bld.y0, top, bld.parapetTop);
+      // Balconies (footholds up the front).
+      if (bld.balconies && bld.style === 'tenement' && len >= 9) {
+        const cols = len >= 16 ? 2 : 1;
+        for (let c = 0; c < cols; c++) {
+          const u = f.u0 + (len / (cols + 1)) * (c + 1) + (R() - 0.5) * 1.5;
+          for (let y = bld.y0 + D.groundFloor; y + 2.3 < top; y += D.storey) kit.balcony(f, u, y, 2.4, shade(bld.colour, 0.7));
+        }
       }
-      // Upper windows (none on the mural wall).
-      if (!bld.mural) kit.windowGrid(f, { fromY: bld.y0 + D.groundFloor + 0.7, toY: top - 0.8 });
+      // Drainpipe on a corner.
+      if (bld.style !== 'shop' && bld.style !== 'warehouse' && R() < D.drainpipeChance) {
+        const u = R() < 0.5 ? f.u0 + 0.35 : f.u1 - 0.35;
+        if (!f.used.some((q) => u + 0.4 > q[0] && u - 0.4 < q[1]) && pipeOk(bld, f, u)) kit.drainpipe(f, u, bld.y0, top, bld.parapetTop);
+      }
+      // Upper windows.
+      if (bld.style === 'warehouse') {
+        // (done above)
+      } else if (bld.style === 'office') kit.windowGrid(f, { fromY: bld.y0 + D.groundFloor + 0.4, toY: top - 0.7, colGap: 1.85, w: 1.7, h: 1.8, margin: 0.6 });
+      else if (!bld.mural) kit.windowGrid(f, { fromY: bld.y0 + D.groundFloor + 0.7, toY: top - 0.8 });
       else kit.windowGrid(f, { fromY: bld.y0 + 9.6, toY: top - 0.8 });
     } else {
       // Alleys and chimneys: back doors, AC units to climb, dumpsters, drainpipes.
       const narrow = f.kind === 'chimney';
       if (!narrow && len >= 8 && R() < 0.5) kit.staticDoor(f, f.u0 + 2 + R() * (len - 4), bld.y0, { colour: 0x6c7086, noStep: true });
-      if (!narrow && R() < D.acUnitChance) {
+      if (!narrow && bld.style !== 'shop' && R() < D.acUnitChance) {
         // A zig-zag column of AC units: each one a jump and a mantle above the last.
         let u = f.u0 + 2 + R() * Math.max(0.5, len - 6);
-        let s = 1;
+        let sg = 1;
         for (let y = bld.y0 + 2.7; y + 0.7 < top - 1.2; y += D.storey) {
           kit.acUnit(f, Math.max(f.u0 + 0.8, Math.min(f.u1 - 0.8, u)), y);
-          u += s * 1.6;
-          s = -s;
+          u += sg * 1.6;
+          sg = -sg;
         }
       }
       if (!narrow && R() < 0.55) {
         const u = f.u0 + 1.5 + R() * Math.max(0.1, len - 3);
-        if (!f.used.some((r) => u + 1.2 > r[0] && u - 1.2 < r[1] && r[2] < bld.y0 + 1.3)) {
+        if (!f.used.some((q) => u + 1.2 > q[0] && u - 1.2 < q[1] && q[2] < bld.y0 + 1.3)) {
           kit.dumpster(fx(f, u, 0.62), bld.y0, fz(f, u, 0.62), f.yaw);
           f.used.push([u - 1.1, u + 1.1, bld.y0, bld.y0 + 1.3]);
         }
       }
-      if (R() < D.drainpipeChance * 0.6) {
+      if (bld.style !== 'shop' && bld.style !== 'warehouse' && R() < D.drainpipeChance * 0.6) {
         const u = R() < 0.5 ? f.u0 + 0.4 : f.u1 - 0.4;
-        if (!f.used.some((r) => u + 0.4 > r[0] && u - 0.4 < r[1])) kit.drainpipe(f, u, bld.y0, top, bld.parapetTop);
+        if (!f.used.some((q) => u + 0.4 > q[0] && u - 0.4 < q[1]) && pipeOk(bld, f, u)) kit.drainpipe(f, u, bld.y0, top, bld.parapetTop);
       }
-      kit.windowGrid(f, { fromY: bld.y0 + D.groundFloor + 0.7, toY: top - 0.8, colGap: narrow ? 5 : 3.4, w: 1.1, h: 1.5 });
+      if (bld.style === 'warehouse') kit.windowGrid(f, { fromY: top - 2.4, toY: top - 0.6, colGap: 2.6, w: 1.8, h: 1.1, margin: 1.0, tint: 0xdde6ee });
+      else if (bld.style === 'office') kit.windowGrid(f, { fromY: bld.y0 + D.groundFloor + 0.4, toY: top - 0.7, colGap: 1.85, w: 1.7, h: 1.8, margin: 0.6 });
+      else kit.windowGrid(f, { fromY: bld.y0 + D.groundFloor + 0.7, toY: top - 0.8, colGap: narrow ? 5 : 3.4, w: 1.1, h: 1.5 });
     }
   }
 
-  // ---------- Roofs: water towers, stair huts, vents ----------
+  // ---------- Facade bands and corner strips ----------
   for (const bld of buildings) {
-    const w = bld.x1 - bld.x0;
-    const d = bld.z1 - bld.z0;
-    const y = bld.roofY;
-    if (bld.diner) continue;
-    // (Roof props keep clear of where ladders and drainpipes top out.)
-    const wantTower = w >= 9 && d >= 9 && R() < D.waterTowerChance;
-    const tx = bld.x0 + 2.6 + R() * (w - 5.2);
-    const tz = bld.z0 + 2.6 + R() * (d - 5.2);
-    if (wantTower && kit.roofFree(bld, tx - 2.1, tz - 2.1, tx + 2.1, tz + 2.1)) {
-      kit.waterTower(tx, y, tz);
-    } else if (w >= 6 && d >= 6 && R() < 0.6) {
-      const hx = bld.x0 + 1 + R() * (w - 4.5);
-      const hz = bld.z0 + 1 + R() * (d - 4.5);
-      if (kit.roofFree(bld, hx, hz, hx + 2.6, hz + 2.6)) kit.roofBox(hx, hz, hx + 2.6, hz + 2.6, y, 2.6, shade(bld.colour, 0.75), 'stair hut');
-    }
-    const vents = Math.floor(R() * 3);
-    for (let k = 0; k < vents; k++) {
-      const vx = bld.x0 + 1 + R() * Math.max(0.1, w - 3);
-      const vz = bld.z0 + 1 + R() * Math.max(0.1, d - 3);
-      if (kit.roofFree(bld, vx, vz, vx + 1.4, vz + 1.0, 1.4)) kit.roofBox(vx, vz, vx + 1.4, vz + 1.0, y, 0.9, 0xd7d3cc, 'roof vent');
-    }
+    if (bld.belts) kit.beltCourses(bld, bld.y0 + (bld.tower ? D.storey : D.groundFloor) - 0.15, bld.roofY, D.storey, bld.style === 'office' ? shade(bld.colour, 1.12) : shade(bld.colour, 0.78));
+    if (bld.pilasters) kit.pilasters(bld, shade(bld.colour, 0.82));
   }
+
+  // ---------- Roofs ----------
+  for (const bld of buildings) buildRoof(kit, bld, R);
 
   // ---------- Landmarks ----------
   for (const bl of blocks) {
@@ -412,6 +492,260 @@ export function buildDowntown(kit) {
   const tall = buildings.reduce((m, x) => (x.roofY > m.roofY ? x : m), buildings[0]);
   kit.tp('Downtown: tallest roof', (tall.x0 + tall.x1) / 2, tall.roofY, (tall.z0 + tall.z1) / 2, 0);
   return { buildings, faces };
+}
+
+
+// ---------- Building styles ----------
+// tenement: brick, 4-6 storeys, fire escapes, balconies, cornices.
+// terrace:  a row of 2-4 narrow units, each a few metres taller or shorter than the last.
+// stepped:  a low podium with a roof terrace and a tower on one corner of it.
+// warehouse: low, metal or brick, roller shutters, a sawtooth or a shed (ramp) roof.
+// office:   concrete, ribbon windows, a canopy over the doors, billboards on the roof.
+// shop:     a low corner shop (6-9 m) with a pitched or flat roof: an easy way up.
+function buildStyle(kit, style, rc, bl, add, R, pick, clampH) {
+  switch (style) {
+    case 'terrace': {
+      const alongX = rc.x1 - rc.x0 >= rc.z1 - rc.z0;
+      const a0 = alongX ? rc.x0 : rc.z0, a1 = alongX ? rc.x1 : rc.z1;
+      const len = a1 - a0;
+      const n = Math.max(2, Math.min(4, Math.floor(len / (5 + R() * 3))));
+      const cuts = [a0];
+      for (let k = 1; k < n; k++) cuts.push(a0 + (len * k) / n + (R() - 0.5) * (len / n) * 0.4);
+      cuts.push(a1);
+      let h = clampH(bl.base + (R() - 0.5) * 4);
+      for (let k = 0; k < n; k++) {
+        if (k > 0) h = clampH(h + (R() < 0.5 ? -1 : 1) * (0.8 + R() * 2.6));
+        const colour = R() < 0.6 ? pick(PALETTE.brick) : pick(PALETTE.painted);
+        const box = alongX ? { x0: cuts[k], z0: rc.z0, x1: cuts[k + 1], z1: rc.z1 } : { x0: rc.x0, z0: cuts[k], x1: rc.x1, z1: cuts[k + 1] };
+        add(Object.assign(box, { h, colour, parapet: R() < 0.8 ? D.parapet : 0, cornice: R() < 0.5, baseBand: shade(colour, 0.7) }), { style: 'terrace', belts: R() < 0.3 });
+      }
+      return;
+    }
+    case 'stepped': {
+      const podH = 7.5 + R() * 2.5;
+      const colour = pick(PALETTE.concrete);
+      const pod = add({ x0: rc.x0, z0: rc.z0, x1: rc.x1, z1: rc.z1, h: podH, colour, parapet: D.parapet, cornice: true, baseBand: shade(colour, 0.7) }, { style: 'podium' });
+      const w = rc.x1 - rc.x0, d = rc.z1 - rc.z0;
+      const tw = w * (0.55 + R() * 0.15), td = d * (0.55 + R() * 0.15);
+      const east = R() < 0.5, south = R() < 0.5;
+      const tx0 = east ? rc.x1 - tw : rc.x0, tz0 = south ? rc.z1 - td : rc.z0;
+      const total = Math.min(26, Math.max(pod.roofY + 7, bl.base + 4 + R() * 6));
+      const office = R() < 0.5;
+      const tcol = office ? pick(PALETTE.concrete) : shade(colour, 0.9);
+      const tower = add({ x0: tx0, z0: tz0, x1: tx0 + tw, z1: tz0 + td, y0: pod.roofY, h: total - pod.roofY, colour: tcol, parapet: D.parapet, cornice: !office, baseBand: null },
+        { style: 'tower', tower: true, podium: pod, office, belts: office });
+      pod.towerRect = tower;
+      return;
+    }
+    case 'warehouse': {
+      const colour = R() < 0.6 ? pick(PALETTE.metal) : pick(PALETTE.brick);
+      add({ x0: rc.x0, z0: rc.z0, x1: rc.x1, z1: rc.z1, h: 8 + R() * 2.5, colour, parapet: 0, cornice: false, baseBand: shade(colour, 0.65), roofColour: 0x6c7086 },
+        { style: 'warehouse', roofKind: R() < 0.55 ? 'saw' : 'shed' });
+      return;
+    }
+    case 'office': {
+      const colour = pick(PALETTE.concrete);
+      add({ x0: rc.x0, z0: rc.z0, x1: rc.x1, z1: rc.z1, h: clampH(bl.base + 2 + R() * 5), colour, parapet: D.parapet, cornice: false, baseBand: 0x3d405b }, { style: 'office', belts: true });
+      return;
+    }
+    case 'shop': {
+      const colour = pick(PALETTE.painted);
+      const pitched = R() < 0.6;
+      const o = { x0: rc.x0, z0: rc.z0, x1: rc.x1, z1: rc.z1, h: 6.2 + R() * 2.4, colour, parapet: pitched ? 0 : D.parapet, cornice: !pitched, baseBand: shade(colour, 0.7) };
+      if (pitched) o.roofColour = null;
+      add(o, { style: 'shop', pitched, roofTint: pick([0x8e3b2e, 0x6d597a, 0x3d405b, 0x4f6d7a, 0x7f5539]) });
+      return;
+    }
+    default: {
+      const colour = pick(PALETTE.brick);
+      add({ x0: rc.x0, z0: rc.z0, x1: rc.x1, z1: rc.z1, h: clampH(bl.base + (R() - 0.5) * 6), colour, parapet: R() < 0.8 ? D.parapet : 0, cornice: R() < 0.6, baseBand: shade(colour, 0.7) },
+        { style: 'tenement', belts: R() < 0.4, pilasters: R() < 0.3, balconies: R() < 0.35 });
+    }
+  }
+}
+
+// A drainpipe must top out on open roof, not under a podium's tower.
+function pipeOk(bld, f, u) {
+  const t = bld.towerRect;
+  if (!t) return true;
+  const x = fx(f, u, -1.2), z = fz(f, u, -1.2);
+  return !(x > t.x0 - 1 && x < t.x1 + 1 && z > t.z0 - 1 && z < t.z1 + 1);
+}
+
+// Flat roofs you can land on and link up (not sawtooth, sheds, pitched roofs or podiums).
+function flatRoof(b) {
+  return !b.diner && b.style !== 'warehouse' && b.style !== 'podium' && !(b.style === 'shop' && b.pitched);
+}
+
+// ---------- Rooftop routes ----------
+// Planks over alleys between roofs within a metre or so of each other, and steel
+// catwalks over streets between blocks. Their ends are kept clear of roof clutter.
+function buildRoutes(kit, blocks, R) {
+  const N = SLABS.length;
+  const at = (i, j) => blocks[i * N + j];
+  const escapeAt = (f, u) => f.escape && u > f.escape.u0 - 1.2 && u < f.escape.u0 + 9.6;
+  // Alleys inside blocks.
+  for (const bl of blocks) {
+    const L = bl.buildings.filter(flatRoof);
+    for (let i = 0; i < L.length; i++) {
+      for (let j = 0; j < L.length; j++) {
+        if (i === j) continue;
+        const a = L[i], b = L[j];
+        if (Math.abs(a.parapetTop - b.parapetTop) > 1.2) continue;
+        const gx = b.x0 - a.x1;
+        const gz = b.z0 - a.z1;
+        if (gx >= 2.2 && gx <= 4.8) {
+          const o0 = Math.max(a.z0, b.z0) + 1, o1 = Math.min(a.z1, b.z1) - 1;
+          if (o1 - o0 >= 1.5 && R() < 0.45) {
+            const z = o0 + R() * (o1 - o0);
+            kit.bridge(a.x1 - 0.3, z, a.parapetTop, b.x0 + 0.3, z, b.parapetTop, 0.8, 'plank');
+            clear(a, a.x1 - 1.6, z);
+            clear(b, b.x0 + 1.6, z);
+          }
+        }
+        if (gz >= 2.2 && gz <= 4.8) {
+          const o0 = Math.max(a.x0, b.x0) + 1, o1 = Math.min(a.x1, b.x1) - 1;
+          if (o1 - o0 >= 1.5 && R() < 0.45) {
+            const x = o0 + R() * (o1 - o0);
+            kit.bridge(x, a.z1 - 0.3, a.parapetTop, x, b.z0 + 0.3, b.parapetTop, 0.8, 'plank');
+            clear(a, x, a.z1 - 1.6);
+            clear(b, x, b.z0 + 1.6);
+          }
+        }
+      }
+    }
+  }
+  // Streets between blocks.
+  for (let i = 0; i < N; i++) {
+    for (let j = 0; j < N; j++) {
+      const A = at(i, j);
+      for (const [di, dj] of [[1, 0], [0, 1]]) {
+        if (i + di >= N || j + dj >= N) continue;
+        if (R() > 0.75) continue;
+        const B = at(i + di, j + dj);
+        const alongX = di === 1;               // the catwalk runs along x (over a north-south street)
+        const cands = [];
+        for (const a of A.buildings) {
+          if (!flatRoof(a) || a.tower && !a.office && a.roofY < 12) continue;
+          if (alongX ? a.x1 < A.inner.x1 - 0.01 : a.z1 < A.inner.z1 - 0.01) continue;
+          for (const b of B.buildings) {
+            if (!flatRoof(b)) continue;
+            if (alongX ? b.x0 > B.inner.x0 + 0.01 : b.z0 > B.inner.z0 + 0.01) continue;
+            if (Math.abs(a.parapetTop - b.parapetTop) > 3.2) continue;
+            const o0 = (alongX ? Math.max(a.z0, b.z0) : Math.max(a.x0, b.x0)) + 1.5;
+            const o1 = (alongX ? Math.min(a.z1, b.z1) : Math.min(a.x1, b.x1)) - 1.5;
+            if (o1 - o0 < 1) continue;
+            cands.push([a, b, o0, o1]);
+          }
+        }
+        if (!cands.length) continue;
+        const [a, b, o0, o1] = cands[Math.floor(R() * cands.length)];
+        const fa = alongX ? a.faces.e : a.faces.s;
+        const fb = alongX ? b.faces.w : b.faces.n;
+        let u = null;
+        for (let k = 0; k < 6 && u === null; k++) {
+          const t = o0 + R() * (o1 - o0);
+          if (!escapeAt(fa, t) && !escapeAt(fb, t)) u = t;
+        }
+        if (u === null) continue;
+        if (alongX) {
+          kit.bridge(a.x1 - 0.3, u, a.parapetTop, b.x0 + 0.3, u, b.parapetTop, 1.6, 'catwalk');
+          clear(a, a.x1 - 1.8, u);
+          clear(b, b.x0 + 1.8, u);
+        } else {
+          kit.bridge(u, a.z1 - 0.3, a.parapetTop, u, b.z0 + 0.3, b.parapetTop, 1.6, 'catwalk');
+          clear(a, u, a.z1 - 1.8);
+          clear(b, u, b.z0 + 1.8);
+        }
+        fa.used.push([u - 1.2, u + 1.2, a.roofY - 1.2, a.parapetTop + 1]);
+        fb.used.push([u - 1.2, u + 1.2, b.roofY - 1.2, b.parapetTop + 1]);
+      }
+    }
+  }
+  function clear(bld, x, z) {
+    (bld.roofClear || (bld.roofClear = [])).push([x, z]);
+  }
+}
+
+// ---------- Roofs ----------
+function buildRoof(kit, bld, R) {
+  const w = bld.x1 - bld.x0;
+  const d = bld.z1 - bld.z0;
+  const y = bld.roofY;
+  if (bld.diner) return;
+  const tr = bld.towerRect;
+  const free = (x0, z0, x1, z1, m) => kit.roofFree(bld, x0, z0, x1, z1, m) &&
+    !(tr && x1 > tr.x0 - 1 && x0 < tr.x1 + 1 && z1 > tr.z0 - 1 && z0 < tr.z1 + 1);
+  const streetSides = ['n', 's', 'e', 'w'].filter((sd) => bld.faces[sd].kind === 'street');
+  if (bld.style === 'warehouse') {
+    if (bld.roofKind === 'saw') kit.sawtoothRoof(bld, w >= d, shade(bld.colour, 0.85));
+    else kit.shedRoof(bld, streetSides.length ? streetSides[Math.floor(R() * streetSides.length)] : 'e', 2.2, shade(bld.colour, 0.85));
+    return;
+  }
+  if (bld.style === 'shop' && bld.pitched) {
+    const g = kit.gableRoof(bld.x0, bld.z0, bld.x1, bld.z1, y, 1.8 + R() * 0.8, w >= d, bld.colour, bld.roofTint);
+    bld.parapetTop = g.ridgeY;
+    return;
+  }
+  const planters = (n) => {
+    for (let k = 0; k < n; k++) {
+      const px = bld.x0 + 1 + R() * Math.max(0.1, w - 3.4);
+      const pz = bld.z0 + 1 + R() * Math.max(0.1, d - 2.4);
+      if (free(px, pz, px + 2.4, pz + 1.2)) kit.planter(px, pz, px + 2.4, pz + 1.2, y, R() < 0.6);
+    }
+  };
+  if (bld.style === 'podium') {
+    planters(4);
+    if (w > 6) kit.bench(bld.x0 + w / 2, y, bld.z0 + 1.4, true);
+    return;
+  }
+  if (bld.style === 'office' || bld.office) {
+    const r = R();
+    if (r < 0.5 && streetSides.length && w >= 9 && d >= 9) {
+      const f = bld.faces[streetSides[Math.floor(R() * streetSides.length)]];
+      const bw = Math.min(8, f.u1 - f.u0 - 2);
+      const u = (f.u0 + f.u1) / 2;
+      const bx = fx(f, u, -2.4), bz = fz(f, u, -2.4);
+      if (free(bx - bw / 2, bz - bw / 2, bx + bw / 2, bz + bw / 2, 0.6)) kit.billboard(bx, y, bz, f.yaw, bw, Math.floor(R() * 8));
+    } else if (r < 0.78) {
+      planters(5);
+    } else if (w >= 10 && d >= 10) {
+      const cx = (bld.x0 + bld.x1) / 2, cz = (bld.z0 + bld.z1) / 2;
+      if (free(cx - 4, cz - 4, cx + 4, cz + 4, 0.5)) {
+        kit.b.disc(cx, cz, 3.8, y + 0.03, 'paint', 0xffc93c, { inner: 3.3, segments: 32 });
+        kit.b.rect(cx - 1.2, cz - 1.4, cx - 0.8, cz + 1.4, y + 0.03, 'paint', 0xffc93c);
+        kit.b.rect(cx + 0.8, cz - 1.4, cx + 1.2, cz + 1.4, y + 0.03, 'paint', 0xffc93c);
+        kit.b.rect(cx - 0.8, cz - 0.2, cx + 0.8, cz + 0.2, y + 0.03, 'paint', 0xffc93c);
+      }
+    }
+    if (R() < 0.5 && free(bld.x1 - 2, bld.z1 - 2, bld.x1 - 1, bld.z1 - 1, 0.5)) kit.antenna(bld.x1 - 1.5, y, bld.z1 - 1.5, 4 + R() * 3);
+    return;
+  }
+  // Tenements, terraces, towers and flat-roofed shops.
+  const wantTower = w >= 9 && d >= 9 && R() < D.waterTowerChance;
+  const tx = bld.x0 + 2.6 + R() * Math.max(0.1, w - 5.2);
+  const tz = bld.z0 + 2.6 + R() * Math.max(0.1, d - 5.2);
+  if (wantTower && free(tx - 2.1, tz - 2.1, tx + 2.1, tz + 2.1)) {
+    kit.waterTower(tx, y, tz);
+  } else if (w >= 6 && d >= 6 && R() < 0.55) {
+    const hx = bld.x0 + 1 + R() * (w - 4.5);
+    const hz = bld.z0 + 1 + R() * (d - 4.5);
+    if (free(hx, hz, hx + 2.6, hz + 2.6)) kit.roofBox(hx, hz, hx + 2.6, hz + 2.6, y, 2.6, shade(bld.colour, 0.75), 'stair hut');
+  }
+  if (w >= 6 && d >= 6 && R() < 0.3) {
+    const sx = bld.x0 + 1.5 + R() * (w - 5), sz = bld.z0 + 1.5 + R() * (d - 4);
+    if (free(sx, sz, sx + 2.4, sz + 1.6, 0.6)) kit.skylight(sx, sz, sx + 2.4, sz + 1.6, y);
+  }
+  if (R() < 0.3) {
+    const ax = bld.x0 + 1 + R() * Math.max(0.1, w - 2), az = bld.z0 + 1 + R() * Math.max(0.1, d - 2);
+    if (free(ax - 0.6, az - 0.6, ax + 0.6, az + 0.6, 0.5)) kit.antenna(ax, y, az, 3 + R() * 3);
+  }
+  const vents = Math.floor(R() * 3);
+  for (let k = 0; k < vents; k++) {
+    const vx = bld.x0 + 1 + R() * Math.max(0.1, w - 3);
+    const vz = bld.z0 + 1 + R() * Math.max(0.1, d - 3);
+    if (free(vx, vz, vx + 1.4, vz + 1.0, 1.4)) kit.roofBox(vx, vz, vx + 1.4, vz + 1.0, y, 0.9, 0xd7d3cc, 'roof vent');
+  }
 }
 
 // ---------- Landmarks ----------
