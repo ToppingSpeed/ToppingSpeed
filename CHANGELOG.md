@@ -2,6 +2,161 @@
 
 Each build phase from SPEC.md adds an entry here, so a new chat knows what's done.
 
+## Phase 3: The city, part 1
+
+**Status:** built. Test it on an iPad against the Phase 3 "Done when" list.
+
+### What works
+
+- **Crust City** (`js/world/city.js`) replaces the Parkour Playground as the starting map. You start in front of Hot Slice HQ, facing its pick-up pad.
+  - **Same city every time:** it's built from fixed layout data plus a seeded generator (`CONFIG.CITY.seed`).
+  - **Main roads:** the ground, Pepperoni Parkway (east-west at z = -40) and Crust Avenue (north-south at x = 0).
+  - **Edges:** the harbour edge (fall in and you respawn on the sea wall) and the city wall, low where you see it and tall where you collide with it.
+  - **Phase 7a districts:** Skyscrapers, Old Town, Central Park, the Construction Site and the Waterfront are flat ground for now, each with an "Opening in a later update" sign.
+- **HQ Plaza** (`js/world/districts/hqPlaza.js`): a raised paved square.
+  - **Hot Slice HQ:** the pick-up pad at its door, bouncy awnings, a roof ladder and a drainpipe.
+  - **The giant spinning pizza:** on a pole over HQ's roof. It ignores fog, so you can see it from anywhere in the city.
+  - **Around the square:** a tiered fountain to climb, a phone booth (a hide spot in Phase 5), tutorial cones (a slalom, a vault box and a slide bar) and three shops with awnings.
+- **Downtown Alleys** (`js/world/districts/downtown.js`): a 7 × 7 grid of 40 m blocks with raised pavements, zebra crossings and streetlights.
+  - **Block layouts:** each block is seeded from six layouts: four buildings round a cross alley, pairs split by an alley, a courtyard, and two with a 2.6 m wall-kick chimney.
+  - **Buildings:** brick, 12-22 m tall, with parapets, cornices and windows.
+  - **Shop fronts:** display windows, doors, bouncy awnings and a few shop signs.
+  - **Climbing:** fire escapes, drainpipes, and zig-zag columns of AC units (each one a jump and a mantle above the last).
+  - **Alley clutter:** dumpsters to vault, chain-link fences to mantle, water towers and stair huts on the roofs.
+  - **Landmarks:** the Night Owl Diner with a neon sign on its roof, the subway entrance in a little square, and the graffiti wall.
+- **Neighbourhoods** (`js/world/districts/neighbourhoods.js`): rows of two-storey houses (5.2-6.2 m walls) along Maple Row, Oregano Way, Basil Crescent and Harbour Road.
+  - **Houses:** gable roofs you can run up, porches with roofs (a step to the eaves), garages with flat roofs, and house numbers on every door.
+  - **Gardens:** picket fences to vault, trampolines in about half the back gardens, and trees.
+  - **Streets:** they curve round every corner, with pavements following the curve.
+  - **Cul-de-sacs:** Rosemary Close and Sage Close, each with a turning circle round a planted island.
+  - **Crust City School:** a playground with a climbing frame and a slide.
+  - **The community pool:** on a raised deck you vault onto. Fall in and you're soggy (-30 heat), then you're back on the deck.
+- **45 delivery doors as data:** `{ id, district, position, facing, type, customers, number, street, name, zoneOffset }` in `map.allDoors`.
+  - **Downtown, 15:** 10 street doors and 5 upstairs windows on fire-escape landings (Gamer Kid).
+  - **Neighbourhoods, 30:** 27 porch doors (5 for Grandma Rosa, 5 for Cat Lady Margo) and 3 upstairs windows over garages (Gamer Kid).
+  - **Static doors:** every door is an instanced panel.
+  - **The live door:** `map.setActiveDoor(door)` moves the one interactive door there, with its glow, delivery ring and swinging panel. A second live object does upstairs windows.
+- **World objects:**
+  - **Awnings:** bounce you 1.4x jump height (2.35 m).
+  - **Trampolines:** bounce you 2x (3.35 m). Running onto one bounces you too.
+  - **Ladders:** you climb at 4 m/s.
+  - **Drainpipes:** you climb at 3 m/s.
+  - **Fire escapes:** landings every storey, stairs that take turns on the inner and outer halves, a drop ladder from the street, and a ladder to the roof when it's too high to mantle.
+  - **Fences:** picket fences (1.1 m, vault them) and chain-link fences (2.2 m, mantle them).
+  - **Dumpsters:** 1.15 m, vault them.
+  - **Streetlights.**
+- **Climbing** (`js/player/player.js`, new state `climb`):
+  - **Grab:** push the stick into a ladder or drainpipe, on the ground or in the air.
+  - **Move:** stick into the wall climbs up, away from it climbs down, and letting go of the stick hangs still.
+  - **Leave:** Jump kicks off the wall (6 m/s out, 9.5 m/s up, with your double jump back) and Slide lets go.
+  - **Top:** you pull up onto the roof or landing as a mantle.
+  - **Bottom:** you step off.
+  - **The pizza:** it rides on your right palm.
+- **Bounce pads:** colliders with a `bounce` (awnings, trampolines) launch you on landing or when you walk on. They catch any fall, so there's no splat on a trampoline, and they refresh your double jump and air dash. Each one squashes and wobbles (the guide's 3 Hz, ζ 0.25 spring).
+- **Animation** (`js/anim/animator.js`):
+  - **Climb mode:** hands reach up in turn, the opposite knee lifts, and the cycle is driven by metres climbed, so hanging still freezes it.
+  - **`bouncePad`:** snaps into the rising pose like a Pizza Step.
+  - **Anim Lab** (`tools/labmoves.js`): two new moves, "Ladder climb, pull up at the top" and "Trampoline bounce (2x jump height)".
+- **Navigation HUD:**
+  - **Compass bar** (`js/ui/compass.js`, top-centre): a 180° strip with N to NW and ticks every 15°. The target is a diamond with its distance ("214 m") and an up or down arrow when it's over 6 m above or below you. Off the strip, it waits at the edge with an arrow.
+  - **Minimap** (`js/ui/minimap.js`, top-left; top-right when left-handed): a 160 px circle that turns with the camera. It shows the city drawn from above, you as an arrow, the target (on the rim when it's further than 120 m) and pizza shops.
+  - **Waypoint beam:** a tall glowing column at the target door that ignores fog. It fades when you're right next to it.
+  - **Pick-up pads:** a big spinning pizza 14 m above the pad when it's the target.
+- **Practice deliveries (until Phase 4's orders):**
+  - **The loop:** the waypoint leads to the pick-up pad. Grab a pizza and the next door gets the order ("DELIVER TO 12 MAPLE ROW"), and the waypoint jumps there.
+  - **Cycling:** deliver and it starts again with the next door, one by one through all 45.
+  - **Failed deliveries:** a ruined pizza keeps the same door.
+- **Debug panel:**
+  - **Map:** switch between Crust City and the Parkour Playground (or open with `?map=playground`). It also shows the district you're in and the city's numbers.
+  - **Delivery doors:** the target door with its distance and Deliver state, and buttons for Previous, Next, Random, Nearest, Go to door, Go 38 m back and New pizza.
+  - **All doors:** one button per door that targets it, gives you a pizza and takes you there.
+  - **Upstairs windows:** "Go to door" takes you to the foot of the fire escape's ladder.
+  - **Teleport:** every district and landmark.
+
+### Tested (scripted, in a headless browser)
+
+- **Doors:** all 45 take a hand delivery, and all 40 ground-level doors show Deliver from 4 m out. All 5 fire-escape windows show Deliver once you pull up onto the escape's first landing. The landing above blocks the line of sight from the street, so you climb up or throw from a roof across the street.
+- **Reachability:** a flood fill from HQ over every walkable surface (steps, vaults, jump + mantle up to 3.8 m, ladders and drainpipes) reaches every door's delivery zone.
+- **Climbing:** all 232 ladders and drainpipes grab, climb and pull up at the top.
+- **Bounce heights:**
+  - **Trampoline:** launches at 14.1 m/s and rises 3.35 m.
+  - **Awning:** launches at 11.8 m/s and rises 2.35 m.
+  - **A 20 m fall onto a trampoline:** a bounce, not a splat.
+- **Fire escape:** the drop ladder, then the stairs up to the next landing.
+- **Map switching:** Crust City to the Playground and back leaks no geometry or textures. Playground deliveries still work.
+- **No console errors.**
+- **Not measured on an iPad.** There's no GPU in the test browser, so the frame rate needs checking on yours (see the test steps). What it draws:
+  - **Static city:** about 116,000 triangles, merged into one vertex-coloured mesh per material in each 80 m tile, so the camera skips tiles out of view.
+  - **A whole frame:** 150-240 draw calls and about 170,000-215,000 triangles, both counting the shadow pass. About 100 of those draw calls are the courier, as in Phase 2.
+
+### Choices that fill gaps in, or differ from, SPEC.md
+
+- **Curves:** collisions are axis-aligned boxes and wedges, so every house and wall lines up with the grid. The curves are the street corners (6 m radius, with the pavement following) and the two cul-de-sac turning circles.
+- **The fountain is square,** for the same reason.
+- **The pool sits on a raised deck** (1.15 m, vault onto it), because the city's ground is one solid slab.
+- **Upstairs windows:**
+  - **Downtown:** they're on fire-escape landings, delivered by hand on the landing or with a lob.
+  - **Neighbourhoods:** they're above garages, and you deliver from the garage roof (jump and mantle onto it).
+- **Customers on doors:** `customers` holds the named regulars who can order there (`rosa`, `margo`, `gamerKid`). An empty list means any local. Phase 4 adds names and speech bubbles.
+- **Bounce pads catch any fall.** Landing on an awning or a trampoline from any height bounces you; it never splats or stumbles you.
+- **Climbing controls:** SPEC.md gives only the speeds.
+  - **Up and down:** stick into the wall is up, away is down.
+  - **Leaving:** Jump kicks off and Slide lets go.
+  - **Turn-around:** a ladder you just left can't be grabbed again for 0.4 s.
+- **Waypoint at pads:** they get the spinning pizza icon (as the HUD table says), not a beam.
+- **Compass distance** is measured across the ground. Height shows as the up or down arrow.
+- **Fog** starts at 70 m and ends at 360 m (was 30 to 260 m), so the city reads at a distance.
+- **Fire escapes** are on about a quarter of the Downtown street fronts that are tall and long enough.
+- **Picket fences** are instanced see-through panels, which cut the city's triangles by a third. Their colliders are thin boxes.
+- **Streetlights don't collide,** so running into a pole never costs your sprint. Phase 5 can make them breakable.
+- **Lit windows** come in Phase 7a, with the lighting over the shift. For now the windows' instance colours only vary the glass a little.
+
+### Hooks added to earlier files
+
+| File | Hook |
+| --- | --- |
+| `js/player/player.js` | **New state:** `PSTATE.CLIMB`.<br>**New events:**<br>- `PEVENT.BOUNCE_PAD` (value: launch speed)<br>- `CLIMB` (value: `'ladder'` or `'drainpipe'`)<br>- `CLIMB_END` (value: `'top'`, `'jump'`, `'drop'` or `'bottom'`)<br>**New fields:** `climb`, `climbDist` and `climbSpeed`.<br>**Colliders with `bounce = { speed, onBounce(v) }`:** these launch you. |
+| `js/world/collision.js` | `addClimbable(c)` and `climbables`: ladders and drainpipes, which aren't solid. |
+| `js/world/builder.js` | **Materials:** vertex-coloured, via `defineMaterial(..., { vertexColours: true })` with `box(..., { colour })`.<br>**Tiles:** `{ chunkSize }` merges geometry in tiles.<br>**Faces:** `skip` leaves out unseen faces.<br>**New shapes:** `flat`, `rect`, `disc` and `geometry`.<br>**`box()` and `ramp()`:** they return their collider. |
+| `js/world/objects.js` | **Doors:** `makeCustomerDoor` is movable (`place()`), with `type: 'window'` and `frame: false`.<br>**New makers:** `makeWindows`, `makeDoorPanels`, `makeTextBoards`, `makeAwnings`, `makeTrampolines`, `makeFences`, `makeTrees`, `makeWaypoint` and `makePizzaSign`. |
+| `js/anim/animator.js` | The `climb` mode, the `bouncePad` event, and `climbDist` in the driver snapshot. |
+| `js/ui/hud.js` | `updateNav(now, nav)` and `setNavMap(mapInfo)`; `#hud-top` and `#hud-tl` containers. |
+| `js/main.js` | Map switching (`MAPS`, `switchMap`), the waypoint, the practice route, and the Map, Delivery doors and All doors debug sections. |
+| `css/style.css` | The compass and minimap. The movement info bar moved down under the compass. |
+
+### Files added beyond the SPEC.md file list
+
+| File | Why |
+| --- | --- |
+| `js/world/citykit.js` | The building blocks every district uses: buildings and their faces, windows, doors, fire escapes, ladders, drainpipes, awnings, fences, dumpsters, AC units, water towers, streetlights, and the shapes the minimap draws. |
+| `js/ui/compass.js` | The compass bar. |
+| `js/ui/minimap.js` | The minimap. |
+
+### Notes for later phases
+
+- **Phase 4:**
+  - **Replace the practice route:** see `route`, `setRouteDoor` and `updateWaypoint` in `main.js`. Orders pick from `map.allDoors`, then call `map.setActiveDoor(door)` and `pizza.setStops(map.pads, map.doors, map.targets)` (only the live door is checked for line of sight, as Phase 2 asked).
+  - **Waypoint and minimap colours:** `waypoint.set('door', x, y, z, colour)` colours the beam by order type, and `nav.target.colour` colours the minimap diamond.
+  - **HUD placement:** put the clock, strikes and shift number into `#hud-tl` above the minimap, and the order card under `#compass`.
+  - **Par times:** route distance can use `districtAt(x, z)` and the door positions.
+- **Phase 5:**
+  - **Hide spots:** `map.hideSpots` lists the dumpsters and the phone booth.
+  - **Minimap dots:** thieves and cops go on the minimap through `nav.dots` (`{ x, z, colour }`).
+  - **Climb links:** the thieves' navigation grid can take them from `collision.climbables` (bottom at `minY`, top at `topY`).
+- **Phase 7a:**
+  - **Districts:** build the rest in `js/world/districts/*.js` with the same kit, flip `built` in `CONFIG.CITY.districts`, and remove the "Opening in a later update" signs in `city.js`.
+  - **Streetlights:** they share `map.lampMaterial`. Set its colour to `CONFIG.OBJECTS.streetlight.litColour` at 6:30.
+  - **Windows:** their instance colours can switch to lit.
+  - **Shops:** Slice Shack and Pier Pizza go in `kit.padSpecs`.
+- **Phase 7b:**
+  - **HQ zipline:** it starts on HQ's roof (teleport "HQ: roof").
+  - **Subway Tunnel:** it starts at the Downtown kiosk.
+  - **Laundry Line Run:** it crosses Downtown's alleys at 3rd-floor height.
+  - **Backyard Bounce:** it needs five trampolines in a row. The garden trampolines are random for now.
+  - **Storm Drain:** it starts in the Neighbourhoods.
+- **Phase 8:** tapping the minimap opens the city map. `map.minimap.canvas` is the whole city drawn from above, ready to reuse.
+- **Phase 9:** sounds for `PEVENT.BOUNCE_PAD` (boing), `CLIMB` and `CLIMB_END`, and the ladder rungs (footsteps while `climbSpeed` isn't 0).
+
 ## Fix: Phase 2 playtest feedback
 
 - **Throws keep your momentum.** At a full sprint the box only landed about 12 m out. You ran past it while it hovered, then it took almost 3 s to chase you down.

@@ -2,7 +2,7 @@
 // Units are metres and seconds; Y is up; north is -Z. Colours are hex. Angles are degrees.
 
 export const CONFIG = {
-  VERSION: '0.2.0 (Phase 2)',
+  VERSION: '0.3.0 (Phase 3)',
 
   // Fixed-step game loop.
   LOOP: {
@@ -67,7 +67,7 @@ export const CONFIG = {
     sunColour: 0xffd2a1,
     sunIntensity: 2.4,
     sunDistance: 80,         // m from the focus point
-    shadowExtent: 30,        // m half-width of the shadow camera box
+    shadowExtent: 34,        // m half-width of the shadow camera box
     shadowBias: -0.0005,
     shadowNormalBias: 0.02,
     hemiSkyColour: 0xb79ad8,
@@ -77,8 +77,8 @@ export const CONFIG = {
 
   FOG: {
     colour: 0xff9f68,        // matches the sky horizon so the ground fades into it
-    near: 30,
-    far: 260,
+    near: 70,                // Phase 3: pushed out for the city's longer views
+    far: 360,
   },
 
   // Measuring grid drawn on the ground and on playground blocks.
@@ -114,7 +114,7 @@ export const CONFIG = {
   COLLISION: {
     cellSize: 4,             // m, spatial grid cell
     largeColliderCells: 400, // colliders covering more cells than this are always tested
-    maxQueryResults: 512,
+    maxQueryResults: 1024,
     maxContacts: 8,
     resolveIterations: 2,
   },
@@ -247,6 +247,25 @@ export const CONFIG = {
     // straight up onto them, keeping your speed: no animation, no lock.
     ledgePop: {
       minSpeed: 4,           // m/s onto the ledge, at least
+    },
+
+    // Ladders and drainpipes (Phase 3): push the stick into one to grab it.
+    climb: {
+      reach: 0.45,           // m beyond the body: how close you must be to grab
+      sideReach: 0.35,       // m past either side of the ladder that still grabs it
+      grabPush: 0.5,         // stick this firmly into the wall to grab
+      grabMinStick: 0.3,
+      deadInput: 0.2,        // stick into the wall: up; away: down; less than this: hang still
+      fullInput: 0.7,        // full climbing speed from here
+      gap: 0.06,             // m between your body and the wall while climbing
+      handReach: 1.9,        // m above the feet that the hands reach (top of the climb)
+      exitBelowTop: 1.35,    // feet this far under the top: pull up onto the ledge
+      exitInset: 0.55,       // m past the wall face the pull-up lands
+      jumpOffSpeed: 6,       // Jump: push off the wall this fast...
+      jumpOffUp: 9.5,        // ...and this fast upwards
+      dropPush: 1.2,         // Slide: let go with a small push away
+      regrabDelay: 0.4,      // s before the same ladder can be grabbed again
+      minAboveBottom: -0.6,  // feet may be this far under the bottom and still grab
     },
 
     roll: {
@@ -404,6 +423,7 @@ export const CONFIG = {
     zoneActiveOpacity: 0.75,
     zoneDoneColour: 0x2a9d8f,
     doorOpenTime: 1.2,       // s the door stays open after a delivery
+    windowSashColour: 0x9fd4f5, // window-type delivery doors (upstairs windows)
     bellRadius: 0.55,        // m, how close the box must pass
     bellRingTime: 1.5,
     arcDotColour: 0xffffff,
@@ -535,6 +555,175 @@ export const CONFIG = {
     // its door up on a porch (throw it up there).
     houseA: { x0: 4, x1: 12, z0: 46, z1: 52, height: 4.5 },
     houseB: { x0: 18, x1: 26, z0: 48, z1: 54, height: 7, porchDepth: 4, porchHeight: 3 },
+  },
+
+  // Crust City (Phase 3: HQ Plaza, Downtown Alleys, Neighbourhoods; Phase 7a adds the
+  // rest). The layout is fixed data plus a seeded random generator, so the city is the
+  // same every time and players can learn routes.
+  CITY: {
+    seed: 20261130,
+    minX: -320, maxX: 320,   // land; the harbour lies south of maxZ
+    minZ: -320, maxZ: 280,
+    block: 40,               // m, grid spacing (street centre to street centre)
+    road: 8,                 // m of asphalt
+    sidewalk: 2,             // m each side (a 12 m street)
+    kerb: 0.15,              // m, raised sidewalks and plaza paving
+    chunkSize: 80,           // m: static geometry is merged per district in tiles this big (frustum culling)
+    edgeWallHeight: 80,      // invisible wall round the city
+    harbourLevel: -1.4,      // water surface (Phase 7a builds the waterfront)
+    harbourDepth: 8,
+    // Main roads.
+    crustAvenueX: 0,         // north-south
+    pepperoniParkwayZ: -40,  // east-west
+    spawn: { x: -18, z: -5, yaw: Math.PI }, // on the HQ pick-up pad, facing the plaza
+
+    colours: {
+      asphalt: 0x3b3646,
+      asphaltLine: 0xf4f1e8,
+      asphaltYellow: 0xffc93c,
+      sidewalk: 0xb9b3bd,
+      kerb: 0x8c8594,
+      plaza: 0xe2c79b,
+      plazaDark: 0xc9a978,
+      lawn: 0x6fae5a,
+      lawnDark: 0x5d9a4b,
+      dirt: 0x9c7a55,
+      ground: 0x8a8394,      // unbuilt districts
+      park: 0x6fae5a,
+      sand: 0xe6cf98,
+      roofTar: 0x4a4453,
+      roofTarLight: 0x5a5363,
+      metal: 0x3d405b,
+      metalLight: 0x6c7086,
+      window: 0x6ec6ff,
+      windowFrame: 0x2b2238,
+      doorFrame: 0x1a1423,
+      step: 0xb9b3bd,
+      water: 0x3f8fc7,
+    },
+
+    // Districts on the minimap (and on the city map in Phase 8).
+    districts: [
+      { id: 'hq', name: 'HQ Plaza', x0: -40, z0: -40, x1: 40, z1: 40, colour: 0xe2c79b, built: true },
+      { id: 'downtown', name: 'Downtown Alleys', x0: -320, z0: -320, x1: -40, z1: -40, colour: 0xb5523b, built: true },
+      { id: 'neighbourhoods', name: 'Neighbourhoods', x0: -320, z0: -40, x1: -40, z1: 200, colour: 0x6fae5a, built: true },
+      { id: 'skyscrapers', name: 'Skyscraper District', x0: -40, z0: -320, x1: 220, z1: -40, colour: 0x9aa5b1, built: false },
+      { id: 'construction', name: 'Construction Site', x0: 220, z0: -320, x1: 320, z1: -180, colour: 0xd9a441, built: false },
+      { id: 'oldtown', name: 'Old Town', x0: -40, z0: -40, x1: 140, z1: 200, colour: 0xe9c46a, built: false },
+      { id: 'park', name: 'Central Park', x0: 140, z0: -40, x1: 320, z1: 200, colour: 0x2a9d8f, built: false },
+      { id: 'waterfront', name: 'Waterfront', x0: -320, z0: 200, x1: 320, z1: 280, colour: 0xe6cf98, built: false },
+    ],
+
+    hq: {
+      buildingHeight: 10,
+      signHeight: 25,        // m, centre of the giant spinning pizza
+      signRadius: 5.5,
+      signSpin: 0.9,         // rad/s
+      fountainRadius: 6,
+    },
+
+    downtown: {
+      minHeight: 12,
+      maxHeight: 22,
+      groundFloor: 4.5,      // m, shop height
+      storey: 3.5,
+      alley: 4,              // m wide
+      chimney: 2.6,          // m: the narrow gap between some buildings (wall-kick chimney)
+      parapet: 0.5,
+      parapetThickness: 0.3,
+      fireEscapeChance: 0.24,
+      waterTowerChance: 0.16,
+      drainpipeChance: 0.32,
+      awningChance: 0.55,
+      acUnitChance: 0.6,
+      colours: [0xb5523b, 0xa0472f, 0xc46a4b, 0x8e3b2e, 0xc98b5b, 0x7a5c58, 0xd9a066, 0x6d6875, 0x9c4f3f],
+    },
+
+    neighbourhoods: {
+      lotDepth: 28,
+      lotWidth: 20,          // target frontage
+      wallHeight: [5.2, 6.2],// m, two storeys
+      roofRise: [2.0, 3.0],  // m, gable roof
+      houseWidth: [10, 12],
+      houseDepth: [8.5, 10],
+      setback: 5.5,          // m from the sidewalk to the front wall
+      porchDepth: 2,
+      porchHeight: 0.45,     // one step up (the step-up limit)
+      garageHeight: 3.0,
+      fenceHeight: 1.1,      // vaultable
+      trampolineChance: 0.45,
+      houseColours: [0xf2d7b6, 0x8fb8de, 0xf4a261, 0xe9c46a, 0xa8dadc, 0xf1faee, 0xcdb4db, 0xb5e48c, 0xffd6a5],
+      roofColours: [0x6d597a, 0x8e3b2e, 0x3d405b, 0x4f6d7a, 0x7f5539],
+      doorColours: [0x2a9d8f, 0xe63946, 0x264653, 0xf4a261, 0x6d597a, 0x1d3557],
+    },
+  },
+
+  // Interactive world objects (SPEC.md "Interactive world objects").
+  OBJECTS: {
+    awning: {
+      heightMultiplier: 1.4, // bounces you 1.4x jump height
+      depth: 1.7,            // m out from the wall
+      lowEdge: 2.75,         // m above the pavement at the front edge
+      highEdge: 3.35,        // m at the wall
+      colliderTop: 3.05,
+      squash: 0.55,          // visual dip on a bounce
+    },
+    trampoline: {
+      heightMultiplier: 2,   // bounces you 2x jump height
+      radius: 1.1,
+      matHeight: 0.5,        // visual
+      colliderTop: 0.42,     // just under the step-up limit, so running onto it bounces you
+      dip: 0.25,             // m the mat dips
+    },
+    ladder: {
+      climbSpeed: 4,
+      width: 0.62,
+      rungGap: 0.3,
+    },
+    drainpipe: {
+      climbSpeed: 3,
+      radius: 0.11,
+    },
+    fireEscape: {
+      depth: 2.4,            // m out from the wall: inner stair band + outer stair band
+      landing: 1.7,          // m along the wall at each end
+      stairRun: 5,           // m along the wall per storey
+      railHeight: 1.0,       // vault it
+      slab: 0.2,
+    },
+    streetlight: {
+      spacing: 26,           // m along a street
+      height: 6.2,
+      armLength: 1.4,
+      litColour: 0xfff1b8,
+      offColour: 0xe8e2d0,
+    },
+    fence: {
+      picket: 1.1,           // m, vaultable
+      chainLink: 2.2,        // m, mantle it
+    },
+    dumpster: { w: 1.9, h: 1.15, d: 1.15 },  // vaultable (under 1.2 m)
+    springHz: 3,             // awning and trampoline wobble (guide: 3 Hz, zeta 0.25)
+    springZeta: 0.25,
+  },
+
+  // Navigation HUD: compass bar, minimap and waypoint beam (Phase 3).
+  NAV: {
+    compassSpanDeg: 180,     // the strip shows 180° (90° either side of the view)
+    compassWidth: 520,       // CSS px at UI scale 1
+    compassTickDeg: 15,
+    verticalArrowAbove: 6,   // m: show up/down arrows when the target is this far above or below
+    minimapSize: 160,        // CSS px at UI scale 1
+    minimapRadius: 120,      // m from the centre to the rim
+    minimapRefreshHz: 30,
+    minimapPxPerMetre: 2,    // resolution of the pre-drawn city map
+    beamRadius: 1.4,
+    beamHeight: 160,
+    beamColour: 0xffc93c,    // standard order; Phase 4 colours by order type
+    beamPulseHz: 1.2,
+    padIconHeight: 14,       // m: the waypoint's spinning pizza over a pick-up pad
+    padIconScale: 5,
+    doorPadLeadTime: 1.2,    // s after a delivery before the next practice door is picked
   },
 
   // Interface scale and screen rules.

@@ -16,11 +16,13 @@ import { actions, readStick, consumeActions, setCameraYaw, releaseAllActions } f
 import { initAudio, suspendAudio, resumeAudio, audioStatus, playTestBeep } from './audio/sfx.js';
 import { createSky } from './world/sky.js';
 import { createPlayground } from './world/playground.js';
+import { createCity, districtAt } from './world/city.js';
+import { makeWaypoint } from './world/objects.js';
 import { Player, PSTATE, PEVENT } from './player/player.js';
 import { CameraController } from './player/camera.js';
 import { Rig } from './player/rig.js';
 import { Pizza, PizzaView, PZEVENT } from './pizza/pizza.js';
-import { initHud, setHudVisible, updateHud, showBigText, showPop } from './ui/hud.js';
+import { initHud, setHudVisible, updateHud, showBigText, showPop, updateNav, setNavMap } from './ui/hud.js';
 import { initFps, setFpsVisible, isFpsVisible, countFrame, resetFps, frameStats } from './ui/fps.js';
 import {
   initErrorCapture, initDebugPanel, addSection, toggleDebug, tickDebug, logError,
@@ -178,7 +180,15 @@ let rig = null;
 let camCtrl = null;
 let pizza = null;
 let pizzaView = null;
+let waypoint = null;
 const focus = new THREE.Vector3();
+
+// Which map to build: the city, or the Parkour Playground (debug panel, or ?map=playground).
+const MAPS = {
+  city: { label: 'Crust City', create: createCity },
+  playground: { label: 'Parkour Playground', create: createPlayground },
+};
+let mapId = /[?&]map=playground\b/.test(location.search) ? 'playground' : 'city';
 
 function createRenderer() {
   canvas = document.getElementById('game');
@@ -197,7 +207,7 @@ function createRenderer() {
 
 function buildWorld() {
   sky = createSky(scene);
-  map = createPlayground(scene);
+  map = MAPS[mapId].create(scene);
   player = new Player(map.collision);
   camCtrl = new CameraController(camera);
   camCtrl.setWorld(map.collision);
@@ -207,10 +217,156 @@ function buildWorld() {
   pizza.setStops(map.pads, map.doors, map.targets);
   pizzaView = new PizzaView(scene, pizza, rig, camera);
   pizza.on(onPizzaEvent);
+  waypoint = makeWaypoint();
+  scene.add(waypoint.group);
+  setNavMap(map.minimap || null);
+  resetRoute();
   teleport(map.spawn);
   applyQuality(game.quality);
   renderPlayer(1, 0);
   buildTeleportButtons();
+  buildDoorButtons();
+}
+
+// Swaps the map (debug panel). The player, camera and pizza move over to the new one.
+function switchMap(id) {
+  if (!MAPS[id] || !map) return;
+  pizza.clear();
+  if (map.setActiveDoor) map.setActiveDoor(null);
+  map.dispose();
+  mapId = id;
+  map = MAPS[id].create(scene);
+  player.world = map.collision;
+  pizza.world = map.collision;
+  camCtrl.setWorld(map.collision);
+  pizza.setStops(map.pads, map.doors, map.targets);
+  setNavMap(map.minimap || null);
+  resetRoute();
+  teleport(map.spawn);
+  applyQuality(game.quality);
+  buildTeleportButtons();
+  buildDoorButtons();
+  redrawRequested = true;
+}
+
+// ---------- Practice deliveries (Phase 3) ----------
+// Until orders arrive in Phase 4: the waypoint leads to the pick-up pad, then (once you
+// have a pizza) to a customer door, door after door through the city's 45 doors.
+
+const route = {
+  index: -1,        // into map.allDoors
+  door: null,       // the target door's data
+  pending: false,   // the target hasn't had its pizza yet
+  delivered: 0,
+};
+
+function resetRoute() {
+  route.index = -1;
+  route.door = null;
+  route.pending = false;
+  route.delivered = 0;
+  if (map && map.setActiveDoor) map.setActiveDoor(null);
+}
+
+// Makes door i of the city the target (and the live delivery door).
+function setRouteDoor(i) {
+  if (!map || !map.allDoors || map.allDoors.length === 0) return;
+  const n = map.allDoors.length;
+  route.index = ((i % n) + n) % n;
+  route.door = map.allDoors[route.index];
+  route.pending = true;
+  map.setActiveDoor(route.door);
+  pizza.setStops(map.pads, map.doors, map.targets);
+}
+
+function nearestDoorIndex() {
+  let best = 0;
+  let bestD = Infinity;
+  map.allDoors.forEach((d, i) => {
+    const dx = d.position.x - player.x;
+    const dz = d.position.z - player.z;
+    const dd = dx * dx + dz * dz;
+    if (dd < bestD) {
+      bestD = dd;
+      best = i;
+    }
+  });
+  return best;
+}
+
+function teleportToDoor(far) {
+  const d = route.door;
+  if (!d) return;
+  const fx = Math.sin(d.facing);
+  const fz = -Math.cos(d.facing);
+  const yaw = d.facing + Math.PI;
+  if (far) {
+    const back = CONFIG.PIZZA.delivery.range + 8;
+    teleport({ x: d.position.x + fx * back, y: 0.2, z: d.position.z + fz * back, yaw });
+  } else if (d.type === 'window') {
+    // Upstairs windows: at the foot of the fire escape's ladder, or on the garage roof.
+    let best = null;
+    let bestD = 15 * 15;
+    for (const c of map.collision.climbables) {
+      if (c.topY === null || c.topY > d.position.y + 0.5) continue;
+      const dd = (c.x - d.position.x) ** 2 + (c.z - d.position.z) ** 2;
+      if (dd < bestD) {
+        bestD = dd;
+        best = c;
+      }
+    }
+    if (best) teleport({ x: best.x + best.nx * 0.9, y: best.minY + 0.05, z: best.z + best.nz * 0.9, yaw: Math.atan2(-best.nx, best.nz) });
+    else teleport({ x: d.position.x + fx * (d.zoneOffset + 2.9), y: d.position.y + 0.05, z: d.position.z + fz * (d.zoneOffset + 2.9), yaw });
+  } else {
+    // In front of the door, facing it.
+    teleport({ x: d.position.x + fx * 5, y: d.position.y + 0.05, z: d.position.z + fz * 5, yaw });
+  }
+  if (game.state === STATE.PAUSED) redrawRequested = true;
+}
+
+// What the waypoint, compass and minimap point at this frame.
+const navTarget = { x: 0, y: 0, z: 0, colour: '#FFC93C' };
+const nav = { camYaw: 0, px: 0, py: 0, pz: 0, pyaw: 0, target: null, dots: null };
+const BEAM_HEX = '#' + CONFIG.NAV.beamColour.toString(16).padStart(6, '0');
+
+function updateWaypoint(x, y, z) {
+  let kind = null;
+  if (pizza.hasPizza) {
+    // Heading for the door.
+    const door = map.doors.length ? (route.door ? map.doors[0] : nearest(map.doors, x, z)) : null;
+    if (door) {
+      kind = 'door';
+      navTarget.x = door.x;
+      navTarget.y = door.y;
+      navTarget.z = door.z;
+      navTarget.colour = BEAM_HEX;
+    }
+  } else if (map.pads.length) {
+    const pad = nearest(map.pads, x, z);
+    kind = 'pad';
+    navTarget.x = pad.x;
+    navTarget.y = pad.y;
+    navTarget.z = pad.z;
+    navTarget.colour = '#FFFFFF';
+  }
+  if (kind !== waypoint.kind || navTarget.x !== waypoint.x || navTarget.z !== waypoint.z) {
+    waypoint.set(kind, navTarget.x, navTarget.y, navTarget.z, CONFIG.NAV.beamColour);
+  }
+  nav.target = kind ? navTarget : null;
+}
+
+function nearest(list, x, z) {
+  let best = list[0];
+  let bestD = Infinity;
+  for (let i = 0; i < list.length; i++) {
+    const o = list[i];
+    const d = (o.x - x) * (o.x - x) + (o.z - z) * (o.z - z);
+    if (d < bestD) {
+      bestD = d;
+      best = o;
+    }
+  }
+  return best;
 }
 
 function teleport(t) {
@@ -238,6 +394,15 @@ function renderPlayer(alpha, frameDt) {
   setCameraYaw(camCtrl.yaw);
   focus.set(x, y, z);
   sky.update(camera, focus);
+  if (map.update) map.update(frameDt);
+  updateWaypoint(x, y, z);
+  waypoint.update(frameDt, camera);
+  nav.camYaw = camCtrl.yaw;
+  nav.px = x;
+  nav.py = y;
+  nav.pz = z;
+  nav.pyaw = yaw;
+  updateNav(performance.now(), nav);
 }
 
 // ---------- Rendering ----------
@@ -375,6 +540,12 @@ function onPizzaEvent(type, value) {
     case PZEVENT.PICKED_UP:
       showPop('GOT THE PIZZA!', 'good');
       text = 'picked up a pizza';
+      // Practice route: the next door gets the order.
+      if (map.allDoors && map.allDoors.length) {
+        if (!route.pending) setRouteDoor(route.index + 1);
+        showPop('DELIVER TO ' + route.door.name.toUpperCase(), 'good');
+        text += ' for ' + route.door.name;
+      }
       break;
     case PZEVENT.BOUNCE:
       showPop('PIZZA STEP!', 'good');
@@ -398,6 +569,8 @@ function onPizzaEvent(type, value) {
       break;
     case PZEVENT.DELIVERED: {
       showBigText('DELIVERED!', 'good', 1500);
+      route.delivered++;
+      route.pending = false;
       if (value.method === 'throw') {
         showPop(value.metres.toFixed(1) + ' m THROW  +' + value.style + (value.bonus ? '  (x1.5)' : ''), 'good');
         text = 'delivered: ' + value.metres.toFixed(1) + ' m throw, style ' + value.style + (value.midAir ? ', mid-air' : '') + (value.afterKick ? ', after a wall kick' : '');
@@ -495,9 +668,30 @@ function buildJoystickDial() {
 }
 
 let teleportSection = null;
+let doorSection = null;
+let doorButtonsEl = null;
 
+function buildDoorButtons() {
+  if (!doorSection) return;
+  if (doorButtonsEl) doorButtonsEl.remove();
+  const before = doorSection.element.children.length;
+  if (!map || !map.allDoors) return;
+  doorSection.buttons(map.allDoors.map((d, i) => ({
+    label: d.id,
+    onTap: () => {
+      setRouteDoor(i);
+      if (!pizza.hasPizza) pizza.give(null);
+      teleportToDoor(false);
+    },
+  })));
+  doorButtonsEl = doorSection.element.children[before] || null;
+}
+
+let teleportButtonsEl = null;
 function buildTeleportButtons() {
   if (!teleportSection || !map) return;
+  if (teleportButtonsEl) teleportButtonsEl.remove();
+  const before = teleportSection.element.children.length;
   teleportSection.buttons(map.teleports.map((t) => ({
     label: t.label,
     onTap: () => {
@@ -505,6 +699,7 @@ function buildTeleportButtons() {
       if (game.state === STATE.PAUSED) redrawRequested = true;
     },
   })));
+  teleportButtonsEl = teleportSection.element.children[before] || null;
 }
 
 function buildDebugPanel() {
@@ -535,6 +730,46 @@ function buildDebugPanel() {
     { label: 'Heat -25', onTap: () => pizza && pizza.hasPizza && pizza.soggy(25) },
     { label: 'Condition -25', onTap: () => pizza && pizza.damage(25) },
   ]);
+
+  addSection('Map')
+    .row('Map', () => (map ? map.name : '-'))
+    .row('District', () => {
+      if (!map || mapId !== 'city') return '-';
+      const d = districtAt(player.x, player.z);
+      return d ? d.name : 'outside the districts';
+    })
+    .row('City', () => {
+      if (!map || !map.stats) return '-';
+      const s = map.stats;
+      return s.colliders + ' colliders, ' + s.climbables + ' ladders and pipes, ' + s.windows + ' windows\n' +
+        s.awnings + ' awnings, ' + s.trampolines + ' trampolines, ' + s.trees + ' trees, ' + s.meshes + ' merged meshes';
+    })
+    .buttons([
+      { label: 'Crust City', isOn: () => mapId === 'city', onTap: () => switchMap('city') },
+      { label: 'Parkour Playground', isOn: () => mapId === 'playground', onTap: () => switchMap('playground') },
+    ]);
+
+  addSection('Delivery doors')
+    .row('Target', () => {
+      if (!map || !map.allDoors) return 'only on Crust City';
+      const d = route.door;
+      if (!d) return 'none yet: grab a pizza (' + map.allDoors.length + ' doors)';
+      const dx = d.position.x - player.x;
+      const dz = d.position.z - player.z;
+      return d.id + ': ' + d.name + '\n' + d.district + ', ' + d.type + (d.customers.length ? ', ' + d.customers.join(', ') : '') +
+        '\n' + Math.round(Math.sqrt(dx * dx + dz * dz)) + ' m away, ' + (pizza.deliverMode ? 'DELIVER' : 'not in range');
+    })
+    .row('Delivered', () => String(route.delivered))
+    .buttons([
+      { label: 'Previous', onTap: () => setRouteDoor(route.index - 1) },
+      { label: 'Next', onTap: () => setRouteDoor(route.index + 1) },
+      { label: 'Random', onTap: () => map.allDoors && setRouteDoor(Math.floor(Math.random() * map.allDoors.length)) },
+      { label: 'Nearest', onTap: () => map.allDoors && setRouteDoor(nearestDoorIndex()) },
+      { label: 'Go to door', onTap: () => teleportToDoor(false) },
+      { label: 'Go 38 m back', onTap: () => teleportToDoor(true) },
+      { label: 'New pizza', onTap: () => pizza.give(null) },
+    ]);
+  doorSection = addSection('All doors (tap: target and go)');
 
   teleportSection = addSection('Teleport');
 
@@ -653,7 +888,13 @@ function boot() {
     get player() { return player; },
     get pizza() { return pizza; },
     get map() { return map; },
+    get route() { return route; },
+    get rig() { return rig; },
+    get camCtrl() { return camCtrl; },
     teleport: (i) => teleport(map.teleports[i]),
+    teleportTo: (t) => teleport(t),
+    switchMap,
+    setRouteDoor,
     three: { THREE, get renderer() { return renderer; }, get scene() { return scene; }, get camera() { return camera; } },
   };
 

@@ -1,10 +1,15 @@
 // Topping Speed: the in-game HUD (HTML over the canvas).
 // Phase 2: the pizza status widget (bottom-centre: a box icon with a condition bar and
 // a heat thermometer, steam when hot, cracks under 30), big centre text ("DELIVERED!",
-// "PIZZA RUINED!") and small pop-ups ("PIZZA STEP!"). Phase 4 adds the rest of the
-// HUD table. DOM is only touched when a shown value changes.
+// "PIZZA RUINED!") and small pop-ups ("PIZZA STEP!").
+// Phase 3: navigation. The compass bar (top-centre, compass.js) and the minimap
+// (top-left, minimap.js) both point at the waypoint target. Phase 4 adds the rest of
+// the HUD table (#hud-tl takes the clock and strikes above the minimap).
+// DOM is only touched when a shown value changes.
 
 import { CONFIG } from '../config.js';
+import { initCompass } from './compass.js';
+import { initMinimap } from './minimap.js';
 
 const Z = CONFIG.PIZZA;
 
@@ -21,6 +26,8 @@ const pops = [];
 const popTimes = [];
 let nextPop = 0;
 let bigTimer = null;
+let compass = null;
+let minimap = null;
 
 const shown = { cond: -1, heat: -1, cls: '', note: '' };
 const POP_LANE_MS = 700;   // a pop-up keeps its lane this long
@@ -55,6 +62,14 @@ export function initHud(uiEl) {
       '<div class="pz-note"></div>' +
     '</div>';
   uiEl.insertBefore(root, uiEl.firstChild);
+  const top = document.createElement('div');
+  top.id = 'hud-top';
+  root.appendChild(top);
+  compass = initCompass(top);
+  const tl = document.createElement('div');
+  tl.id = 'hud-tl';
+  root.appendChild(tl);
+  minimap = initMinimap(tl);
   statusEl = root.querySelector('#pizza-status');
   condFill = root.querySelector('.pz-row.cond .fill');
   condNum = root.querySelector('.pz-row.cond .pz-num');
@@ -113,6 +128,20 @@ export function updateHud(pizza) {
     noteEl.classList.toggle('hidden', note === '');
     shown.note = note;
   }
+}
+
+// The city picture for the minimap (city.minimap), or null on maps without one.
+export function setNavMap(mapInfo) {
+  if (minimap) minimap.setMap(mapInfo);
+  if (root) root.classList.toggle('no-map', !mapInfo);
+}
+
+// Called every rendered frame. nav: { camYaw, px, py, pz, pyaw, target: { x, y, z,
+// colour } | null, dots }. The compass and minimap both point at nav.target.
+export function updateNav(now, nav) {
+  if (!root) return;
+  compass.update(nav.camYaw, nav.px, nav.py, nav.pz, nav.target);
+  minimap.update(now, nav);
 }
 
 // Big text in the middle of the screen, e.g. "DELIVERED!". kind: '' | 'good' | 'bad'.
