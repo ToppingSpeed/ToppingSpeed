@@ -13,7 +13,8 @@
 //
 // The driver is a snapshot of the character's movement each frame:
 //   { state, speed, vx, vy, vz, yaw, crouching, animeRun, wallSliding, stepVisual,
-//     slopeDeg, mantleTime, kickNx, kickNz }
+//     slopeDeg, mantleTime, kickNx, kickNz, climbDist }
+// (climbDist: metres climbed on ladders and drainpipes; it drives the climb cycle.)
 // yaw uses the game's convention: 0 = facing north (-Z), clockwise positive.
 // Events (jump, land, dash, ...) arrive through event(type, value).
 // Pizza (Phase 2): setHolding(on) says whether the box is in the hands (the carry
@@ -56,6 +57,8 @@ const BLENDS = {
   'loco>crouch': [0.12, 'inOutQuad'],
   'crouch>loco': [0.15, 'inOutQuad'],
   '*>water': [0.2, 'outQuad'],
+  '*>climb': [0.12, 'outQuad'],
+  'climb>*': [0.12, 'inOutQuad'],
   'pose>*': [0.25, 'inOutQuad'],
   '*>pose': [0.25, 'inOutQuad'],
   '*>*': [0.12, 'inOutQuad'],
@@ -70,7 +73,7 @@ const RECIPE_MODES = { doubleJump: 'doubleJump', wallKick: 'wallKick', dash: 'da
 // Which hand holds the box in each mode: 'low' = both hands in front, 'waiter' = up on the right palm.
 const CARRY_BY_MODE = { air: 'waiter', doubleJump: 'waiter', wallKick: 'waiter', wallSlide: 'waiter', dash: 'keep',
   vault: 'waiter', mantle: 'waiter', water: 'waiter', slide: 'low', roll: 'low', stumble: 'low', crouch: 'low',
-  brake: 'keep', bike: 'none', stunned: 'none' };
+  brake: 'keep', bike: 'none', stunned: 'none', climb: 'waiter' };
 
 const FIDGETS = ['lookAround', 'checkWatch', 'boxSpin', 'stretch'];
 const FIDGET_TIME = { lookAround: 2.0, checkWatch: 1.5, boxSpin: 1.5, stretch: 2.0 };
@@ -260,8 +263,10 @@ export class CharacterAnimator {
       case 'roll':
         this.box.lagY.v -= 0.4;
         break;
+      case 'bouncePad':
       case 'pizzaBounce':
-        // Feet hit the box: snap straight into the rising pose (a deliberate impact).
+        // Feet hit the box (or an awning, or a trampoline): snap straight into the
+        // rising pose (a deliberate impact).
         this.snapNext = true;
         this.addEnv('stretchY', 0.12, 0.14);
         this.react('determined', 0.6);
@@ -694,6 +699,32 @@ export class CharacterAnimator {
         lerpPose(A, this.start, P.slide, w);
         A.bodyRoll -= clamp(this.yawRate * Math.max(this.speed, 4) / 60, -14, 14);  // lean into steering
         A.headYaw += clamp(this.yawRate * 0.08, -15, 15);
+        break;
+      }
+      case 'climb': {
+        // Facing the wall: the hands reach up in turn and the opposite knee lifts with
+        // each, one full cycle every 0.9 m climbed. Hanging still freezes the cycle.
+        // (With the pizza, the carry layer keeps the right hand up under the box.)
+        const ph = TAU * ((d.climbDist || 0) / 0.9);
+        const s = Math.sin(ph);
+        zeroPoseLike(A);
+        A.spineFwd = 6;
+        A.headDown = -18;
+        A.hipsY = -0.05 + 0.03 * Math.abs(Math.cos(ph));
+        A.hipsZ = -0.04;
+        A.bodyRoll = 3 * s;
+        A.shoulderFwdL = 158 + 16 * s;
+        A.shoulderOutL = 12;
+        A.elbowL = 35 - 25 * s;
+        A.shoulderFwdR = 158 - 16 * s;
+        A.shoulderOutR = 12;
+        A.elbowR = 35 + 25 * s;
+        A.hipFwdL = 50 - 26 * s;
+        A.kneeL = 85 - 30 * s;
+        A.ankleUpL = 5;
+        A.hipFwdR = 50 + 26 * s;
+        A.kneeR = 85 + 30 * s;
+        A.ankleUpR = 5;
         break;
       }
       case 'water': {
@@ -1389,7 +1420,7 @@ export class CharacterAnimator {
       else if (this.aimOn || this.upper || this.catchOn) e = 'focused';
       else if (this.fidget && !this.fidget.cancel) e = this.fidget.name === 'boxSpin' || this.fidget.name === 'stretch' ? 'happy' : this.fidget.name === 'checkWatch' ? 'focused' : 'neutral';
       else if (m === 'slide' || m === 'dash' || m === 'wallKick' || m === 'doubleJump' || d.animeRun || this.speed > 12) e = 'determined';
-      else if (this.speed > 5 || m === 'air' || m === 'wallSlide' || m === 'vault' || m === 'mantle' || m === 'roll') e = 'focused';
+      else if (this.speed > 5 || m === 'air' || m === 'wallSlide' || m === 'vault' || m === 'mantle' || m === 'roll' || m === 'climb') e = 'focused';
       else e = 'neutral';
     }
     face.set(e, !!this.faceOverride);

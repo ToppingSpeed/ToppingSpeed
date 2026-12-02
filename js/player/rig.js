@@ -35,7 +35,7 @@ export class Rig {
     this.d = {
       state: 'air', speed: 0, vx: 0, vy: 0, vz: 0, yaw: 0, crouching: false, animeRun: false,
       wallSliding: false, stepVisual: 0, slopeDeg: 0, mantleTime: 0.35, kickNx: 0, kickNz: 0,
-      plantX: undefined, plantY: 0, plantZ: 0,
+      plantX: undefined, plantY: 0, plantZ: 0, climbDist: 0,
     };
 
     // Live nodes in order, so after-images can copy the pose.
@@ -291,6 +291,7 @@ export class Rig {
     d.mantleTime = p.mantleTime;
     d.kickNx = p.lastKickNx;
     d.kickNz = p.lastKickNz;
+    d.climbDist = p.climbDist;
     d.slopeDeg = 0;
     const g = p.ground;
     if (p.grounded && g.collider && (g.slopeX !== 0 || g.slopeZ !== 0) && d.speed > 0.5) {

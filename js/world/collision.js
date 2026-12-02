@@ -52,6 +52,7 @@ export class CollisionWorld {
     this.colliders = [];
     this.large = [];          // colliders too big for the grid; always tested
     this.water = [];
+    this.climbables = [];     // ladders and drainpipes (not solid)
     this.cells = new Map();
     this.cellSize = C.cellSize;
     this.stamp = 0;
@@ -85,6 +86,16 @@ export class CollisionWorld {
     const w = { minX, minZ, maxX, maxZ, surfaceY, bottomY, respawns: respawns || [] };
     this.water.push(w);
     return w;
+  }
+
+  // A ladder or drainpipe. c: { x, z (centre of its front, on the wall face), nx, nz (unit
+  // normal pointing away from the wall, axis-aligned), halfWidth, minY, maxY (feet range),
+  // topY (the ledge to pull up onto at the top, or null), speed (m/s), kind, name }
+  addClimbable(c) {
+    c.id = this.climbables.length;
+    if (c.topY === undefined) c.topY = null;
+    this.climbables.push(c);
+    return c;
   }
 
   _add(c) {

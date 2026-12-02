@@ -353,6 +353,84 @@ export const MOVES = [
     },
   },
 
+  // ── City (Phase 3): ladders, drainpipes and bounce pads ──
+  {
+    id: 'ladder', name: 'Ladder climb, pull up at the top', dur: 2.8,
+    init(s) { s.z = 1.54; },
+    obstacles: [
+      { min: [-1.5, 0, 2.0], max: [1.5, 4.0, 6], colour: 0xb5523b },
+      { min: [-0.31, 0, 1.86], max: [0.31, 4.9, 1.94], colour: 0x3d405b },
+    ],
+    step(s, dt, emit) {
+      if (s.state === 'ground' && s.t < 0.5) {
+        // Standing at the foot of the ladder (0.46 m from the wall: radius + gap), then grab it.
+        ground(s, dt, 0);
+        if (s.t >= 0.4) {
+          s.state = 'climb';
+          s.climbDist = 0;
+          emit('climb', 'ladder');
+        }
+        return;
+      }
+      if (s.state === 'climb') {
+        // 4 m/s up; hang for a moment half way.
+        const v = s.t > 0.8 && s.t < 1.1 ? 0 : 4;
+        s.vy = v;
+        s.y += v * dt;
+        s.climbDist += v * dt;
+        if (s.y >= 4.0 - 1.35) {
+          s.state = 'mantle';
+          s.fromY = s.y; s.fromZ = s.z;
+          s.mantleStart = s.t;
+          s.plantX = 0.15; s.plantY = 4.0; s.plantZ = 2.05;
+          s.vy = 0;
+          emit('climbEnd', 'top');
+          emit('mantle', 0);
+        }
+        return;
+      }
+      if (s.state === 'mantle') {
+        const u = Math.min(1, (s.t - s.mantleStart) / 0.35);
+        const toZ = 2.95, midZ = s.fromZ + (toZ - s.fromZ) * 0.15;
+        if (u < 0.6) {
+          const k = 1 - (1 - u / 0.6) ** 2;
+          s.y = s.fromY + (4.02 - s.fromY) * k;
+          s.z = s.fromZ + (midZ - s.fromZ) * k;
+        } else {
+          const v = (u - 0.6) / 0.4, k = v < 0.5 ? 2 * v * v : 1 - 2 * (1 - v) ** 2;
+          s.y = 4.02;
+          s.z = midZ + (toZ - midZ) * k;
+        }
+        if (u >= 1) { s.state = 'ground'; s.groundY = 4.0; s.y = 4.0; s.speed = 3; }
+        return;
+      }
+      ground(s, dt, 0, 20);
+      move(s, dt);
+    },
+  },
+  {
+    id: 'trampoline', name: 'Trampoline bounce (2x jump height)', dur: 2.4,
+    obstacles: [{ min: [-1.0, 0, 2.0], max: [1.0, 0.42, 4.0], colour: 0x2a9d8f }],
+    step(s, dt, emit) {
+      if (s.state === 'ground') {
+        ground(s, dt, 6);
+        move(s, dt);
+        if (s.z >= 2.0 && !s.bounced) {
+          s.bounced = true;
+          s.y = 0.42;
+          s.vy = 14.14;
+          s.state = 'air';
+          emit('bouncePad', 14.14);
+        }
+        return;
+      }
+      fly(s, dt);
+      move(s, dt);
+      landed(s, emit);
+      if (s.state === 'ground') s.groundY = 0;
+    },
+  },
+
   // ── Pizza (Phase 2): the same events pizza.js sends the animator in game ──
   {
     id: 'pizzaThrowRun', name: 'Pizza throw (running) + catch', dur: 2.4,
@@ -452,6 +530,7 @@ export function driverFrom(s, d) {
   d.plantX = s.plantX;
   d.plantY = s.plantY;
   d.plantZ = s.plantZ;
+  d.climbDist = s.climbDist || 0;
   return d;
 }
 

@@ -23,11 +23,15 @@ Then open `http://localhost:8000`. The game only takes touch input. To try it on
 
 ## Debugging on an iPad
 
-- Tap with three fingers at once to open or close the debug panel. It has teleports to every test station (including the pick-up pad and the delivery street), control options, live player and pizza stats, and pizza tools (New pizza, Remove pizza, Heat −25, Condition −25).
+- Tap with three fingers at once to open or close the debug panel. It has:
+  - **Map:** switch between Crust City (the default) and the Parkour Playground. Adding `?map=playground` to the link also starts in the playground.
+  - **Delivery doors:** the target door, Previous / Next / Random / Nearest, Go to door, and a button for every one of the 45 doors.
+  - **Teleport:** every district, landmark and test station.
+  - **Live stats and options:** player and pizza stats, pizza tools (New pizza, Remove pizza, Heat −25, Condition −25) and control options.
 - The bar at the top shows the player's state, speed and sprint level while testing movement (turn it off in the debug panel).
 - Errors show as a red badge under the FPS counter and are listed at the bottom of the debug panel.
 - For the full console, connect the iPad to a Mac and use Safari > Develop.
 
 ## Anim Lab
 
-Open `tools/animlab.html` from the same place as the game (for example `http://localhost:8000/tools/animlab.html`). It plays every move, pose and character slowly from any angle, with the treadmill, onion skin, motion trails, a 40 px silhouette preview, a pose editor (Copy as JS) and automatic checks. Test animation changes there first, at 0.25x. The rules and numbers are in `docs/ANIMATION_GUIDE.md`.
+Open `tools/animlab.html` from the same place as the game (for example `http://localhost:8000/tools/animlab.html`). It plays every move, pose and character slowly from any angle, with the treadmill, onion skin, motion trails, a 40 px silhouette preview, a pose editor (Copy as JS) and automatic checks. It also opens straight on one move with `?move=` (for example `?move=ladder`). Test animation changes there first, at 0.25x. The rules and numbers are in `docs/ANIMATION_GUIDE.md`.

@@ -3,7 +3,8 @@
 // run as a state machine at the fixed 60 Hz step. Every number is in CONFIG.PLAYER.
 //
 // States: ground (run, idle, crouch walk), air (jumps, wall slide), slide, dash,
-// vault, mantle, roll, stumble (hard landing), splat and water.
+// vault, mantle, roll, stumble (hard landing), splat, water and climb (ladders and
+// drainpipes, Phase 3). Colliders with a `bounce` (awnings, trampolines) launch you.
 // Other systems listen with player.on((type, value) => ...); see PEVENT.
 
 import { CONFIG } from '../config.js';
@@ -24,6 +25,7 @@ export const PSTATE = Object.freeze({
   STUMBLE: 'stumble',
   SPLAT: 'splat',
   WATER: 'water',
+  CLIMB: 'climb',           // on a ladder or drainpipe
 });
 
 export const PEVENT = Object.freeze({
@@ -46,6 +48,9 @@ export const PEVENT = Object.freeze({
   SPRINT_LOST: 'sprintLost',
   WALL_HIT: 'wallHit',      // ran or flew into a wall; value: speed into it (m/s)
   PIZZA_BOUNCE: 'pizzaBounce', // launched off the thrown pizza box
+  BOUNCE_PAD: 'bouncePad',  // launched by an awning or trampoline; value: launch speed (m/s)
+  CLIMB: 'climb',           // grabbed a ladder or drainpipe; value: its kind
+  CLIMB_END: 'climbEnd',    // let go of it (value: 'top', 'jump', 'drop' or 'bottom')
 });
 
 function clamp(v, lo, hi) {
@@ -69,6 +74,9 @@ function wrapAngle(a) {
 export function headingOf(x, z) {
   return Math.atan2(x, -z);
 }
+
+// Where a climb's pull-up can land: [extra metres past the edge, metres sideways].
+const CLIMB_EXITS = [[0, 0], [0.35, 0], [0, 0.45], [0, -0.45], [0.35, 0.6], [0.35, -0.6], [0.7, 0.9], [0.7, -0.9]];
 
 export class Player {
   constructor(world) {
@@ -178,6 +186,13 @@ export class Player {
 
     // Visual helpers for the rig.
     this.stepVisual = 0;     // m, eases out after step-ups
+
+    // Ladders and drainpipes (Phase 3).
+    this.climb = null;           // the climbable you're on
+    this.climbCooldown = 0;      // s before climbIgnore can be grabbed again
+    this.climbIgnore = null;
+    this.climbDist = 0;          // m climbed (drives the climbing animation)
+    this.climbSpeed = 0;         // m/s up (negative = down)
 
     // Hooks for the pizza (Phase 2): run faster while the box is out.
     this.speedMul = 1;
@@ -290,6 +305,8 @@ export class Player {
     this.hasLastKick = false;
     this.rollWarning = false;
     this.stepVisual = 0;
+    this.climb = null;
+    this.climbSpeed = 0;
     this.refreshAirMoves();
     this.loseSprint();
     this.safeX = x;
@@ -326,6 +343,7 @@ export class Player {
     this.kickLock -= dt;
     this.kickWait -= dt;
     this.wallImpactTime += dt;
+    this.climbCooldown -= dt;
     if (this.stepVisual !== 0) {
       this.stepVisual *= Math.exp(-dt * 18);
       if (Math.abs(this.stepVisual) < 0.002) this.stepVisual = 0;
@@ -365,6 +383,13 @@ export class Player {
       case PSTATE.STUMBLE: this.updateStumble(dt); break;
       case PSTATE.SPLAT: this.updateSplat(); break;
       case PSTATE.WATER: this.updateWater(dt); break;
+      case PSTATE.CLIMB: this.updateClimb(dt, a); break;
+    }
+
+    // Walked, slid or rolled onto a trampoline: up you go.
+    if (this.grounded && this.ground.collider && this.ground.collider.bounce &&
+      (this.state === PSTATE.GROUND || this.state === PSTATE.SLIDE || this.state === PSTATE.ROLL || this.state === PSTATE.STUMBLE)) {
+      this.bounceOff(this.ground.collider, 0);
     }
 
     if (this.state !== PSTATE.SPLAT && this.state !== PSTATE.WATER) {
@@ -402,6 +427,11 @@ export class Player {
       this.height = P.slideHeight;
     } else if (this.crouching) {
       this.tryStand();
+    }
+
+    if (!this.crouching && this.tryClimb(a)) {
+      this.updateClimb(dt, a);
+      return;
     }
 
     if (!this.crouching && this.tryVault(a)) {
@@ -621,6 +651,11 @@ export class Player {
     }
     // (A ledge pop carries on through the air onto the ledge this same step.)
 
+    if (this.tryClimb(a)) {
+      this.updateClimb(dt, a);
+      return;
+    }
+
     if (this.jumpBuffer > 0) {
       if (this.coyote > 0) {
         this.groundJump();
@@ -698,6 +733,12 @@ export class Player {
 
   land() {
     const impact = this.impactSpeed;
+    const gc = this.ground.collider;
+    if (gc && gc.bounce) {
+      // Awnings and trampolines catch any fall and fire you back up.
+      this.bounceOff(gc, impact);
+      return;
+    }
     this.refreshAirMoves();
     this.kickWaitActive = false;
     this.kickLock = 0;
@@ -919,6 +960,7 @@ export class Player {
     if (s.nx * dirX + s.nz * dirZ > -V.minFacing) return false; // must be head-on
 
     const c = s.collider;
+    if (c.bounce) return false; // run onto trampolines, don't hop over them
     const hx = this.x + dirX * s.dist;
     const hz = this.z + dirZ * s.dist;
     const top = topAt(c, clamp(hx, c.minX, c.maxX), clamp(hz, c.minZ, c.maxZ));
@@ -1149,6 +1191,211 @@ export class Player {
 
   updateSplat() {
     if (this.stateTime >= P.splat.respawnDelay) this.respawnAtSafeGround();
+  }
+
+  // ---------- Bounce pads: awnings and trampolines ----------
+
+  // Launched straight up by a bouncy collider (keeps your run speed).
+  bounceOff(c, impact) {
+    const B = c.bounce;
+    this.vy = B.speed;
+    this.grounded = false;
+    this.coyote = 0;
+    this.jumpBuffer = 0;
+    this.jumpCutArmed = false;
+    this.kickWaitActive = false;
+    this.hasLastKick = false;
+    this.wallSlideTime = 0;
+    this.wallSliding = false;
+    this.y += 0.02;
+    this.refreshAirMoves();
+    if (this.height < P.height) {
+      this.height = P.height;
+      this.crouching = false;
+    }
+    this.setState(PSTATE.AIR);
+    if (B.onBounce) B.onBounce(Math.max(impact, this.hSpeed * 0.3));
+    this.emit(PEVENT.BOUNCE_PAD, B.speed);
+  }
+
+  // ---------- Climbing: ladders and drainpipes ----------
+
+  // The climbable you could grab right now (close, in front of it, pushing into it).
+  findClimbable(a) {
+    const CL = P.climb;
+    if (a.moveMag < CL.grabMinStick) return null;
+    const list = this.world.climbables;
+    const reach = P.radius + CL.reach;
+    for (let i = 0; i < list.length; i++) {
+      const c = list[i];
+      if (c === this.climbIgnore && this.climbCooldown > 0) continue;
+      const dx = this.x - c.x;
+      const dz = this.z - c.z;
+      if (dx > 3 || dx < -3 || dz > 3 || dz < -3) continue;
+      const out = dx * c.nx + dz * c.nz;              // in front of the wall
+      if (out < -0.05 || out > reach) continue;
+      const along = dx * -c.nz + dz * c.nx;           // sideways along it
+      if (along > c.halfWidth + CL.sideReach || along < -c.halfWidth - CL.sideReach) continue;
+      if (this.y < c.minY + CL.minAboveBottom || this.y > c.maxY) continue;
+      const push = -(a.moveX * c.nx + a.moveZ * c.nz);
+      if (push < CL.grabPush) continue;
+      return c;
+    }
+    return null;
+  }
+
+  tryClimb(a) {
+    const c = this.findClimbable(a);
+    if (!c) return false;
+    this.climb = c;
+    this.climbSpeed = 0;
+    this.vx = this.vz = 0;
+    this.vy = 0;
+    this.grounded = false;
+    this.wallSliding = false;
+    this.jumpBuffer = 0;
+    this.jumpCutArmed = false;
+    this.kickWaitActive = false;
+    this.refreshAirMoves();
+    this.loseSprint();
+    if (this.height < P.height) {
+      this.height = P.height;
+      this.crouching = false;
+    }
+    if (this.y < c.minY) this.y = c.minY;
+    this.yaw = headingOf(-c.nx, -c.nz);
+    this.setState(PSTATE.CLIMB);
+    this.emit(PEVENT.CLIMB, c.kind);
+    return true;
+  }
+
+  // Stick into the wall climbs up, away from it climbs down, nothing hangs still.
+  // Jump kicks off, Slide lets go, and at the top you pull up onto the ledge.
+  updateClimb(dt, a) {
+    const CL = P.climb;
+    const c = this.climb;
+    if (!c) {
+      this.setState(PSTATE.AIR);
+      return;
+    }
+    // Jump off: away from the wall (or where the stick points, if it points away).
+    if (this.jumpBuffer > 0) {
+      let dx = c.nx;
+      let dz = c.nz;
+      if (a.moveMag > 0.3 && a.moveX * c.nx + a.moveZ * c.nz > 0.2) {
+        dx = a.moveX;
+        dz = a.moveZ;
+      }
+      this.leaveClimb('jump');
+      this.vx = dx * CL.jumpOffSpeed;
+      this.vz = dz * CL.jumpOffSpeed;
+      this.vy = CL.jumpOffUp;
+      this.jumpBuffer = 0;
+      this.jumpTime = this.time;
+      this.jumpCutArmed = true;
+      this.jumpCutPending = !this.jumpHeld;
+      this.yaw = headingOf(dx, dz);
+      this.emit(PEVENT.JUMP);
+      return;
+    }
+    if (a.slide.pressed) {
+      this.leaveClimb('drop');
+      this.vx = c.nx * CL.dropPush;
+      this.vz = c.nz * CL.dropPush;
+      return;
+    }
+
+    let input = 0;
+    if (a.moveMag >= P.moveDeadInput) input = -(a.moveX * c.nx + a.moveZ * c.nz) * a.moveMag;
+    let v = 0;
+    if (input > CL.deadInput) v = c.speed * Math.min(1, (input - CL.deadInput) / (CL.fullInput - CL.deadInput));
+    else if (input < -CL.deadInput) v = -c.speed * Math.min(1, (-input - CL.deadInput) / (CL.fullInput - CL.deadInput));
+    this.climbSpeed = v;
+    this.y += v * dt;
+    this.climbDist += Math.abs(v) * dt;
+    this.vx = this.vz = 0;
+    this.vy = v;
+
+    // Stay on the ladder's line.
+    const off = P.radius + CL.gap;
+    const tx = -c.nz;
+    const tz = c.nx;
+    let along = (this.x - c.x) * tx + (this.z - c.z) * tz;
+    along = clamp(along, -c.halfWidth * 0.5, c.halfWidth * 0.5) * 0.9;
+    this.x = c.x + c.nx * off + tx * along;
+    this.z = c.z + c.nz * off + tz * along;
+    this.yaw = headingOf(-c.nx, -c.nz);
+
+    // At the top: pull up onto the ledge, or stop where the hands reach.
+    if (c.topY !== null && v > 0 && this.y >= c.topY - CL.exitBelowTop && this.climbOut(c)) return;
+    if (this.y > c.maxY) {
+      this.y = c.maxY;
+      this.vy = 0;
+    }
+    // At the bottom: step off onto the ground.
+    if (v <= 0) {
+      const g = this.ground;
+      if (this.world.groundAt(this.x, this.z, P.supportRadius, this.y + 0.05, g) && this.y <= g.height + 0.02) {
+        this.y = g.height;
+        this.leaveClimb('bottom');
+        this.grounded = true;
+        this.vy = 0;
+        this.setState(PSTATE.GROUND);
+      }
+    }
+  }
+
+  // Pulls up off the top of a climb onto the ledge (as a mantle). Tries a few spots past
+  // the edge (a parapet or a roof corner can be in the way). False if there's no room.
+  climbOut(c) {
+    const CL = P.climb;
+    const M = P.mantle;
+    const sx = -c.nz;
+    const sz = c.nx;
+    let tx = 0;
+    let tz = 0;
+    let top = 0;
+    let found = false;
+    for (let i = 0; i < CLIMB_EXITS.length && !found; i++) {
+      const d = P.radius + CL.exitInset + CLIMB_EXITS[i][0];
+      const side = CLIMB_EXITS[i][1];
+      tx = c.x - c.nx * d + sx * side;
+      tz = c.z - c.nz * d + sz * side;
+      if (!this.world.groundAt(tx, tz, 0.05, c.topY + 0.6, this._probe)) continue;
+      top = this._probe.height;
+      if (top < c.topY - 1.5) continue;
+      if (this.world.overlapsColumn(tx, tz, P.radius * 0.9, top + 0.02, top + P.height)) continue;
+      found = true;
+    }
+    if (!found) return false;
+    this.leaveClimb('top');
+    this.mantleTime = M.time;
+    this.moveFromX = this.x;
+    this.moveFromY = this.y;
+    this.moveFromZ = this.z;
+    this.moveToX = tx;
+    this.moveToY = top;
+    this.moveToZ = tz;
+    this.moveDirX = -c.nx;
+    this.moveDirZ = -c.nz;
+    this.moveSpeed = M.exitMinSpeed;
+    this.vx = this.vy = this.vz = 0;
+    this.yaw = headingOf(-c.nx, -c.nz);
+    this.jumpQueued = false;
+    this.setState(PSTATE.MANTLE);
+    this.emit(PEVENT.MANTLE);
+    return true;
+  }
+
+  leaveClimb(how) {
+    this.climbIgnore = this.climb;
+    this.climbCooldown = P.climb.regrabDelay;
+    this.climb = null;
+    this.climbSpeed = 0;
+    this.grounded = false;
+    this.coyote = 0;
+    this.setState(PSTATE.AIR);
+    this.emit(PEVENT.CLIMB_END, how);
   }
 
   // ---------- Water ----------
