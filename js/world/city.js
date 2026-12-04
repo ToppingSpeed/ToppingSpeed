@@ -11,7 +11,9 @@
 //
 // createCity(scene) returns the map: { name, collision, spawn, teleports, pads, doors
 // (the active door only, for the pizza), allDoors, targets, hideSpots, minimap,
-// districts, setActiveDoor(door), update(dt, camera), dispose() }.
+// districts, setActiveDoor(door), update(dt, camera), dispose() }, and for Phase 5:
+// hideouts, spawnPoints, breakableSpecs, intersections and navBounds (the area the
+// navigation grid covers).
 
 import * as THREE from '../../lib/three.module.js';
 import { CONFIG } from '../config.js';
@@ -204,6 +206,11 @@ export function createCity(scene) {
   buildDowntown(kit);
   kit.district = 'neighbourhoods';
   buildNeighbourhoods(kit);
+  // Phase 5: manholes along the roads (thief hideouts), and the road junctions
+  // (patrol cars park across them).
+  kit.district = '';
+  kit.placeManholes(CONFIG.THIEVES.manholeSpacing);
+  const intersections = kit.intersections();
 
   const built = kit.b.build(scene);
   const parts = [];
@@ -261,6 +268,12 @@ export function createCity(scene) {
     allDoors: kit.doors,    // every delivery door, as data
     targets: [],
     hideSpots: kit.hideSpots,
+    hideouts: kit.hideouts,           // where thieves escape with your pizza (Phase 5)
+    spawnPoints: kit.spawnPoints,     // where thieves come from
+    breakableSpecs: kit.breakables,   // crates, trash cans, fruit stands and cones
+    intersections,                    // road junctions
+    roads: kit.roads,                 // { x0, z0, x1, z1, y } road rectangles
+    navBounds: { minX: CC.minX, maxX: CC.maxX, minZ: CC.minZ, maxZ: CC.maxZ },
     minimap,
     lampMaterial: kit.lampMaterial,
     landmark: kit.landmark,

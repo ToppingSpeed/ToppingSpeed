@@ -96,6 +96,9 @@ export const POSES = {
                  shoulderFwdL: 20, shoulderOutL: 30, elbowL: 70, shoulderFwdR: 20, shoulderOutR: 30, elbowR: 70 },
   thiefLunge:  { hipsY: -0.12, spineFwd: 40, headDown: -25, hipFwdL: 60, kneeL: 80, hipFwdR: -30, kneeR: 20,
                  shoulderFwdL: 100, shoulderOutL: 20, elbowL: 15, shoulderFwdR: 100, shoulderOutR: 20, elbowR: 15 },
+  sitDazed:    { hipsY: -0.6, spineFwd: -14, headDown: 10, hipFwdL: 82, kneeL: 22, ankleUpL: 15, hipOutL: 10,
+                 hipFwdR: 70, kneeR: 40, ankleUpR: 10, hipOutR: 12,
+                 shoulderFwdL: -35, shoulderOutL: 25, elbowL: 10, shoulderFwdR: -30, shoulderOutR: 25, elbowR: 12 }, // stunned thief, sat on the ground (Phase 5)
   copHatHold:  { shoulderFwdL: 140, shoulderOutL: 35, elbowL: 110 },   // arm override while running
   phoneCheck:  { headDown: 25, shoulderFwdL: 60, elbowL: 110 },
   clap:        { shoulderFwdL: 60, shoulderOutL: -5, elbowL: 70, shoulderFwdR: 60, shoulderOutR: -5, elbowR: 70 }, // + shoulderOut ±8° at 5 Hz

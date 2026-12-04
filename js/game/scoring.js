@@ -42,6 +42,10 @@ const LABELS = {
   nearMiss: 'NEAR MISS',
   stun: 'THIEF STUNNED',
   stomp: 'STOMP',
+  shakeFree: 'SHAKE FREE',
+  recovered: 'RECOVERED',
+  bump: 'BUMP',
+  smash: 'SMASH',
 };
 
 function clamp(v, lo, hi) {

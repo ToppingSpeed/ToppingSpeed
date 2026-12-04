@@ -27,11 +27,12 @@ Then open `http://localhost:8000`. The game only takes touch input. To try it on
   - **Map:** switch between Crust City (the default) and the Parkour Playground. Adding `?map=playground` to the link also starts in the playground.
   - **Shift:** the clock, strikes, order, last result (with every part of the score), cash, rating and combo. Buttons start a new run, make a Standard, Rush or Hot and Fresh order, deliver it now, drop or fail it, add a strike, ruin the pizza, move the clock on (+1 min, to 6:54, or to 7:00), and take you to the order's door.
   - **All doors:** a button for every one of the 45 doors: an order there, a pizza, and a trip to it.
+  - **Thieves and police:** the nav grid, thieves, police heat and street life. Buttons spawn a Snatcher, Sprinter, Rooftop Rat or Bike Bandit near you (they only come for you while you hold a pizza), clear thieves, turn thief spawning or pedestrians off, add 100 heat (one police star) and clear it.
   - **Teleport:** every district, landmark and test station.
   - **Live stats and options:** player and pizza stats, pizza tools (New pizza, Remove pizza, Heat −25, Condition −25) and control options.
 - **Info bar** (debug panel, Controls): a bar under the order card with the player's state, speed and sprint level, for testing movement. It's off by default.
 - Errors show as a red badge under the FPS counter and are listed at the bottom of the debug panel.
-- For the full console, connect the iPad to a Mac and use Safari > Develop.
+- For the full console, connect the iPad to a Mac and use Safari > Develop. `ToppingSpeed.thieves`, `.police`, `.peds` and `.debugThief('snatcher')` are there for testing the AI.
 
 ## Anim Lab
 

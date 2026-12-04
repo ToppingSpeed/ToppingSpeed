@@ -2,6 +2,115 @@
 
 Each build phase from SPEC.md adds an entry here, so a new chat knows what's done.
 
+## Phase 5: Thieves and police
+
+**Status:** built. Test it on an iPad against the Phase 5 "Done when" list.
+
+### What works
+
+- **Navigation grid** (`js/ai/navgrid.js`): built from the collision world when a map loads (about 0.13 s for Crust City).
+  - **Cells:** 1 m, each with up to 6 walkable layers (street, dumpster lids, fire-escape platforms, roofs). About 390,000 nodes in the city.
+  - **Links:** walking, steps, vaults, mantles, drops, 226 climbs (every ladder, drainpipe and fire-escape ladder) and about 4,100 rooftop gap jumps. Fences and railings block the edges they cross.
+  - **Movement classes:** street (Snatcher, Sprinter, cops, pedestrians), climber (Rooftop Rat: mantles, climbs and gap jumps) and bike (Bike Bandit: no vaults, small drops only, prefers the road).
+  - **A\*** with typed arrays and a bounded search. At most one search per physics step, and nothing allocates. If the goal can't be reached, it goes to the closest node it found.
+- **NPC bodies** (`js/ai/npcview.js`, `js/anim/skin.js`, `js/ai/agent.js`):
+  - **Rigid skinning:** every character's parts are baked into one skinned mesh and one outline (2 draw calls instead of about 40). Cast members are pooled and built while the map loads, so nothing is built mid-chase.
+  - **Animation level of detail:** under 15 m every frame, to 40 m at 30 Hz, to 80 m at 10 Hz with no outline, hidden past 80 m.
+  - **Movement:** kinematic agents that follow paths, play every traversal (vault, mantle, climb, drop, gap jump) and keep apart from each other.
+- **Thieves** (`js/ai/thief.js`):
+  - **Spawning:** every 20 to 40 s while you carry a pizza, 40 to 70 m away and out of view, from a marked alley door, a manhole, or (Rooftop Rats) a roof hatch. Max active = 1 + shift ÷ 2 (rounded down), up to 5. They give up after 15 s more than 60 m away.
+  - **The snatch rule:** a thief within 1.2 m lunges (0.25 s, telegraphed) only if you're under 8 m/s, stumbling or within 0.3 s of landing. Faster than that and it misses.
+  - **Tug-of-war:** you're held for 0.4 s with "SHAKE FREE!" and a filling ring. Two taps of Jump or Dash (taps during the lunge count) shake them off: the thief is stunned 1 s, the pizza loses 15 condition, and you get +30 style.
+  - **Stolen:** "PIZZA STOLEN!", the combo breaks, and the thief runs for the nearest hideout at least 30 m away (a marked alley door or a manhole). "CATCH THE THIEF! 0:20" counts down, and the compass and minimap point at them.
+  - **Getting it back:** a dash tackle or a stomp stuns them for 2 s (60 ms hit-stop) and the box drops. Grab it for "RECOVERED!" (+40 style). A dropped box you leave flies back to you by itself after 12 s.
+  - **Escapes:** a thief reaching a hideout (or the timer running out) loses the pizza, with a strike ("THIEF GOT AWAY!").
+  - **Stuns:** thrown pizza 1.5 s, tackle 2 s, stomp 2 s (you bounce off their head). Stunned thieves sit dazed with spinning stars, then run off and vanish out of view. Stun +50 style, stomp +60.
+  - **Types:** Snatcher (10 m/s), Sprinter (2 s bursts at 14 m/s, then 3 s at 8), Rooftop Rat (11 m/s, climbs and jumps roof gaps, from shift 2) and Bike Bandit (16 m/s on a BMX, from shift 3).
+  - **A thief touching a loose box** (hovering after a throw, or on the ground) steals it too.
+- **Police** (`js/ai/police.js`):
+  - **Heat:** 0 to 300 (100 a star). Chaos adds it: knocking over a pedestrian +15, a tackle a cop sees +20, smashing a breakable +5, trespassing on the construction site +2 a second (when Phase 7a builds it). After 10 s with no chaos and no cop seeing you, it drains at 5 a second.
+  - **1 star:** a foot cop (11 m/s) who blows the whistle when they spot you.
+  - **2 stars:** two foot cops, and a patrol car that drives in along the roads and parks across a junction ahead of you.
+  - **3 stars:** a taser cop as well (a 0.6 s wind-up, then a bolt you can dodge by dashing; a hit slows you to half speed for 2 s and costs 10 condition), a drone with a searchlight that keeps seeing you, and a roadblock (a car and 2 barriers) on a junction further ahead.
+  - **Busted:** a cop touching you for 1 s while you're under 6 m/s. "BUSTED!", the pizza is confiscated, a strike (it fails the order if that was its pizza), heat back to 0, and you're back at HQ.
+  - **Losing them:** hide in a hide spot (phone booth, dumpster or hedge) for 3 s unseen, or stay out of every cop's (and the drone's) sight for 12 s. "Heat lost" shows as a toast. Hide while a cop is watching and they pull you out.
+  - **Sight:** cops see you within 45 m with a clear line (rays through the collision world, 10 times a second each).
+- **Hiding:** near a hide spot the Interact button shows as HIDE, with "HIDE: PHONE BOOTH" above the pizza status. Tap it (or Jump) to come out again.
+- **Pedestrians** (`js/ai/pedestrians.js`): 16 people with their own looks stroll the pavements around you (appearing 22 to 70 m away out of view). Run into one at 10 m/s or more and they fly head over heels (+20 style, +15 heat), lie dazed, then get up and run off. Slower, they just panic.
+- **Breakables** (`js/world/breakables.js`): crates and trash cans in the alleys, fruit stands and trash cans outside shops, trash cans in front gardens, and cones. Run, dash, slide or roll into one at 6 m/s or more, or hit it with the pizza, and it smashes into debris (+5 style, +5 heat). They come back after 60 s. One InstancedMesh per kind.
+- **New city bits:** marked alley back doors and manholes (hideouts), roof hatches on stair huts, front-garden hedges (hide spots), and the road junctions (where cars park).
+- **HUD** (`js/ui/threat.js`, `js/ui/hud.js`):
+  - **Threat arrows** at the screen edge for thieves within 50 m you can't see (yellow for the one with your pizza), and a red pulsing edge while one is within 10 m.
+  - **"!"** over every thief's head within 60 m.
+  - **Heat badges** under the pizza rating, filling as heat builds and flashing while it rises.
+  - **Minimap dots:** thieves red, cops blue.
+  - **Pizza status:** a red STOLEN tag and "A thief has it: catch them!" while a thief has it.
+  - **Big texts:** "PIZZA STOLEN!", "RECOVERED!" and "BUSTED!".
+- **The courier:** flinches while tugged, does the Busted pose, and shows a shocked face when the pizza's taken.
+- **Shift stats:** thieves stomped.
+- **Debug panel, "Thieves and police":** live rows (nav grid, thieves, police, street life) and buttons to spawn each thief type near you, clear thieves, turn spawning off, Heat +100, Clear heat and turn pedestrians off.
+
+### Tested (scripted, in a headless browser)
+
+- **Thieves:** a Snatcher chased a slow courier, lunged, held them and stole the pizza; it ran for a hideout with the timer counting. Two taps shook one off (−15 condition). A dash tackle and a stomp each stunned the carrier and dropped the box, and picking it up gave "RECOVERED!". All four types spawned and moved (the Rat over roofs, the Bandit on the road).
+- **Police:** at 1 star a cop arrived, whistled and busted a courier standing still: pizza gone, heat 0, back at HQ. Hiding in the phone booth lost them after 3 s. At 3 stars the taser cop fired and hit, the drone flew and the roadblock went down. The patrol car drove in, turned and parked across a junction.
+- **Chaos:** knocking over a pedestrian added 15 heat.
+- **Cost:** the AI step took about 0.09 ms with 4 thieves, cops and 16 pedestrians. No console errors. The frame rate still needs checking on an iPad.
+
+### Choices that fill gaps in, or differ from, SPEC.md
+
+- **A snatch is a short lunge** (0.25 s) before the tug, so you can see it coming. Taps during the lunge count towards shaking free.
+- **Shake free = 2 taps** in the 0.4 s tug.
+- **A thief reaching a hideout gives a strike** only while an order is active (as SPEC.md says). Without an order it just takes the pizza.
+- **A thief escaping also ends the order** (`shift.fail('stolen')`): there's no pizza left to deliver.
+- **The 20 s chase** ends the same way as reaching the hideout.
+- **Being Busted** during a shift always gives a strike. If you had the order's pizza, the order fails too (one strike, not two).
+- **Dropped boxes** fly back to you after 12 s if you don't grab them, so a box can't be lost in an alley for good.
+- **Cops only see you through clear lines**, and the 12 s "break line of sight" timer needs every cop and the drone to have lost you.
+- **"Being hit by a car" (+10)** is in the config but waits for Phase 7b's traffic.
+- **Pedestrians live in `js/ai/pedestrians.js`** for now. Phase 7b's `traffic.js` can take them over or build on them.
+- **Breakables are pizza targets too,** so a thrown pizza smashes them (no Ding).
+- **The Parkour Playground has no thieves, cops or pedestrians** (it has no nav grid). They're in Crust City only.
+
+### Hooks added to earlier files
+
+| File | Hook |
+| --- | --- |
+| `js/player/player.js` | New states `HELD` (tug-of-war, Busted) and `HIDE`. `hold()`, `release()`, `enterHide(spot)`, `exitHide()`, `tase(seconds, mul)`, `stompBounce()` and `lastLandTime`. Events `HIDE`, `UNHIDE`, `TASED` and `STOMP`. |
+| `js/player/rig.js` | The courier is hidden while in a hide spot. |
+| `js/pizza/pizza.js` | New state `STOLEN`. `steal()`, `dropAt(x, y, z)` and `lose(why)`, with events `STOLEN`, `DROPPED`, `RECOVERED` and `LOST`. Broken targets are skipped. |
+| `js/world/collision.js` | `removeCollider()` and `restoreCollider()` for things that come and go (the patrol car, roadblocks, breakables). |
+| `js/world/citykit.js` | `breakable()`, `manhole()`, `markedDoor()`, `roofHatch()`, `hedge()`, `placeManholes()` and `intersections()`. |
+| `js/world/city.js` | The map now has `hideouts`, `spawnPoints`, `breakableSpecs`, `intersections`, `roads` and `navBounds`. |
+| `js/world/districts/*.js` | Marked doors, roof hatches, hedges and breakables. |
+| `js/anim/poses.js` | `sitDazed` (a stunned thief). |
+| `js/game/scoring.js` | Move names for shake free, recovered, bump and smash. |
+| `js/ui/hud.js` | Sets up `threat.js`, and the STOLEN tag. |
+| `js/main.js` | Builds the nav grid, thieves, police, pedestrians and breakables per map, and runs them each step (with hit-stop). The HIDE button, the courier's tug and Busted poses, minimap dots, the debug section, and `ToppingSpeed.thieves`, `.police`, `.peds`, `.navGrid` and `.debugThief(type)` for the Web Inspector. |
+| `js/config.js` | `NAVGRID`, `NPC`, `THIEVES`, `POLICE`, `PEDESTRIANS` and `BREAKABLES`, style for the new moves, and HUD threat settings. |
+| `css/style.css` | The threat HUD, the heat badges, the hide prompt and the STOLEN tag. |
+
+### Files added beyond the SPEC.md file list
+
+| File | Why |
+| --- | --- |
+| `js/ai/navgrid.js` | The navigation grid and A*. |
+| `js/ai/agent.js` | Kinematic movement along paths. |
+| `js/ai/npcview.js` | Baked NPC bodies, the pool and animation level of detail. |
+| `js/ai/sight.js` | What the camera and the cops can see. |
+| `js/ai/pedestrians.js` | Simple pedestrians (see above). |
+| `js/anim/skin.js` | Rigid skinning. |
+| `js/world/breakables.js` | Crates, trash cans, fruit stands and cones. |
+| `js/ui/threat.js` | The threat HUD and heat badges. |
+
+### Notes for later phases
+
+- **Bosses** (not built yet) can reuse `Thieves`' agents, nav classes and stuns.
+- **Phase 6:** tools that stun (or slow) thieves can call `thieves.stun(t, seconds, how)`. Perks that change heat can scale `police.chaos()`.
+- **Phase 7a:** the construction site's trespass heat turns on when its district has `built: true`. New districts need marked doors, manholes and hide spots, and the nav grid covers `map.navBounds`.
+- **Phase 7b:** traffic cars should call `police.chaos(CONFIG.POLICE.chaos.carHit)` when they hit you, and `scoring.addMove('nearMiss', ...)` for near misses. The patrol car could join the traffic.
+- **Phase 9:** sounds for the snatch rip, thief laugh, whistle, siren, taser, heat-star alarm and pedestrian yelp. The events are in `TEVENT`, `POEVENT` and `PEDEVENT`.
+
 ## Phase 4: The delivery loop
 
 **Status:** built. Test it on an iPad against the Phase 4 "Done when" list.
