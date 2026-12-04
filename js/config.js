@@ -2,7 +2,7 @@
 // Units are metres and seconds; Y is up; north is -Z. Colours are hex. Angles are degrees.
 
 export const CONFIG = {
-  VERSION: '0.3.0 (Phase 3)',
+  VERSION: '0.4.0 (Phase 4)',
 
   // Fixed-step game loop.
   LOOP: {
@@ -723,7 +723,146 @@ export const CONFIG = {
     beamPulseHz: 1.2,
     padIconHeight: 14,       // m: the waypoint's spinning pizza over a pick-up pad
     padIconScale: 5,
-    doorPadLeadTime: 1.2,    // s after a delivery before the next practice door is picked
+  },
+
+  // A shift (SPEC.md "Shifts, orders, ranks and pay"): the in-game pizza hour from
+  // 6:00 to 7:00 PM, which lasts 8 real minutes (1 in-game minute = 8 s).
+  SHIFT: {
+    startHour: 18,           // 6:00 PM
+    gameMinutes: 60,         // to 7:00 PM
+    realSeconds: 480,        // 8 real minutes
+    strikes: 3,              // 3 strikes = FIRED (Thick Skin makes it 4 in Phase 8)
+    warnMinutesLeft: 5,      // the clock turns red and "5 MINUTES LEFT!" shows
+    firedKeep: 0.75,         // FIRED banks 75% of the run's cash
+    clockOutKeep: 1.0,       // Clock Out banks all of it
+    overtimePayMul: 1.25,    // pay x1.25 per extra shift
+    firstOrderDelay: 2.5,    // s after clocking in before the first phone buzz
+    nextOrderDelay: 3,       // s after the results (Phase 6: after the card pick)
+    failedOrderDelay: 3,     // s after a strike before the next order
+    firingDelay: 1.4,        // s between the third strike and the FIRED screen
+    resultTime: 2.5,         // s the delivery result stays up once it has counted up
+    resultCountTime: 1.1,    // s the panel takes to count up
+    distanceTeleport: 6,     // m in one step: a respawn or teleport, not running (shift stats)
+  },
+
+  // Orders (Standard, Rush and Hot and Fresh in Phase 4; the rest in Phase 7b).
+  ORDERS: {
+    parSpeed: 11,            // par = route metres / 11 m/s + 10 s
+    parExtra: 10,
+    maxMul: 2.2,             // max time = par x 2.2, then the customer cancels
+    routeFactor: 1.2,        // route metres = straight-line distance x this (streets aren't straight)
+    phoneTime: 3,            // s the new-order phone shows before shrinking into the order card
+    recentDoors: 8,          // the last few doors aren't picked again
+    minDoorDistance: 35,     // m from you (or the pad) that a new door must be, at least
+    regularChance: 1.0,      // a door with named regulars always gets one of them
+    // Share of special order types (Rush, Hot and Fresh): rises with the shift number.
+    specialShareBase: 0.34,
+    specialSharePerShift: 0.08,
+    specialShareMax: 0.7,
+    types: {
+      standard: { label: 'STANDARD', pay: 1.0, parMul: 1.0, colour: 0xffc93c, from: 1 },
+      rush:     { label: 'RUSH', pay: 1.5, parMul: 0.7, colour: 0xff5a3d, from: 1 },
+      hot:      { label: 'HOT AND FRESH', pay: 1.5, parMul: 1.0, colour: 0xff8a3d, from: 1, minHeat: 70 },
+    },
+    // How often each special type is picked once an order is special.
+    specialWeights: { rush: 1, hot: 1 },
+    pickupColour: 0xffffff,  // the waypoint, compass and minimap colour while you fetch the pizza
+  },
+
+  // Delivery score, ranks, pay, stars, rating, combo and style.
+  SCORING: {
+    speedMax: 60,            // full 60 at or under 0.6 x par...
+    speedFullAt: 0.6,
+    conditionDiv: 5,         // condition / 5 (up to 20)
+    heatDiv: 10,             // heat / 10 (up to 10)
+    styleDiv: 100,           // style points this delivery / 100...
+    styleMax: 20,            // ...capped at 20
+    // Best first. min = lowest score for the rank.
+    ranks: [
+      { id: 'SSS', name: 'SSScrumptious', min: 100, pay: 3.0, colour: '#FFC93C' },
+      { id: 'SS', name: 'Super Scrumptious', min: 92, pay: 2.5, colour: '#FF8A3D' },
+      { id: 'S', name: 'Scrumptious', min: 84, pay: 2.0, colour: '#E63946' },
+      { id: 'A', name: 'Appetizing', min: 72, pay: 1.6, colour: '#B565D8' },
+      { id: 'B', name: 'Baked', min: 58, pay: 1.3, colour: '#4FA3E0' },
+      { id: 'C', name: 'Crusty', min: 42, pay: 1.1, colour: '#2A9D8F' },
+      { id: 'D', name: 'Doughy', min: -Infinity, pay: 1.0, colour: '#9AA5B1' },
+    ],
+    basePay: 25,             // pay = ($25 + route metres x $0.08) x rank multiplier + tip
+    payPerMetre: 0.08,
+    tipPerStar: 5,           // tip = customer stars x $5
+    starDiv: 40,             // stars = (heat + condition) / 40, rounded, 1 to 5
+    ratingWindow: 10,        // pizza rating = average of the last 10 customer stars
+    ratingStart: 3,          // shown until there's a delivery
+    failedStars: 1,          // a cancelled, cold or ruined order counts as a 1-star review
+    ratingVipAt: 4.5,        // VIP orders twice as often (Phase 7b)
+    ratingLowAt: 2.5,        // under this, all order pay drops 20%
+    ratingLowPayMul: 0.8,
+    rosaTipMul: 2,           // Grandma Rosa tips double for S rank or better
+    rosaTipRank: 'S',
+
+    combo: {
+      window: 2.5,           // s: a move within this of the last adds to the combo
+      step: 0.1,             // +0.1 per move
+      max: 5,
+      words: [               // [multiplier, word]
+        [1.5, 'Nice!'], [2, 'Saucy!'], [3, 'Spicy!'], [4, 'Extra Cheese!'], [5, 'PIZZAZZ!'],
+      ],
+    },
+
+    // Style points per move (SPEC.md table). They count x the combo multiplier.
+    style: {
+      dash: 10,
+      slide: 10,
+      slidePerTenth: 1,      // +1 per 0.1 s of sliding
+      slideMinTime: 0.15,    // s; shorter slides (tap spam) don't count
+      doubleJump: 15,
+      vault: 15,
+      mantle: 10,
+      wallKick: 25,
+      wallKickChain: 1.5,    // x1.5 per chained kick (no landing in between)
+      roll: 30,
+      bigRoll: 50,           // roll after a 15 m+ fall
+      bigRollFall: 15,
+      rooftopGap: 40,        // rooftop gap over 8 m
+      rooftopGapMin: 8,      // m across
+      rooftopMinHeight: 2.8, // m: take-off and landing both at least this high (garage roofs count)
+      rooftopGapDrop: 2.5,   // m: the ground under the middle of the jump is at least this far below
+      pizzaBounce: 40,       // "Pizza Step"
+      nearMiss: 30,          // Phase 7b (cars)
+      stun: 50,              // Phase 5
+      stomp: 60,             // Phase 5
+    },
+    feedLength: 3,           // moves in the move feed
+    feedTime: 2.5,           // s a move stays in the feed
+  },
+
+  // In-game HUD extras (Phase 4).
+  HUD: {
+    cashFlyTime: 0.7,        // s a "+$85" takes to fly into the cash counter
+    cashCountTime: 0.6,      // s the counter takes to count up
+    toastTime: 2.8,          // s a toast stays on the right edge
+    maxToasts: 3,
+    speedLinesFrom: 12,      // m/s: speed lines fade in above this...
+    speedLinesFull: 16,      // ...and are fully in here
+    speedLinesOpacity: 0.55,
+    orderParColour: '#7BD389',   // timer bar: green to par...
+    orderLateColour: '#FFC93C',  // ...yellow to 1.6 x par...
+    orderLateAt: 1.6,
+    orderMaxColour: '#FF6B6B',   // ...red to max
+    speechRange: 45,         // m: the customer's speech bubble shows within this
+    speechHeight: 0.55,      // m above the customer's head
+  },
+
+  // The customer waiting at the door (js/world/customer.js).
+  CUSTOMER: {
+    doorOut: 0.55,           // m out from the door
+    windowOut: 0.25,         // m out from an upstairs window (leaning out)
+    windowDrop: 0.95,        // m the feet sit under the window's floor (legs hidden)
+    reactTime: 2.6,          // s of clapping, waving or arm-folding after a delivery
+    hopHeight: 0.22,         // m, the happy hop for A rank or better
+    hopHz: 2.2,
+    turnRate: 6,             // 1/s turning to face you
+    lookRange: 25,           // m: turns to watch you inside this
   },
 
   // Interface scale and screen rules.
@@ -757,7 +896,7 @@ export const CONFIG = {
 
   DEBUG: {
     showFps: true,           // FPS counter, top-left (moves to Settings in Phase 8)
-    showInfoBar: true,       // state and speed line at the top, for movement testing
+    showInfoBar: false,      // state and speed line under the order card, for movement testing (debug panel)
     panelRefreshHz: 8,
     infoBarRefreshHz: 10,
     fpsSampleMs: 500,

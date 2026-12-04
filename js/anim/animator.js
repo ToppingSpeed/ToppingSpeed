@@ -784,6 +784,9 @@ export class CharacterAnimator {
       case 'pose': {
         const p = P[this.labMode.name] || P.idle;
         if (this.labMode.mirror) mirrorPose(p, A); else copyPose(A, p);
+        // Held poses can wobble a joint (claps, head shakes): osc: [{ joint, amp, hz }].
+        const osc = this.labMode.osc;
+        if (osc) for (let i = 0; i < osc.length; i++) A[osc[i].joint] += osc[i].amp * Math.sin(TAU * osc[i].hz * this.modeT);
         break;
       }
       case 'recipe': {

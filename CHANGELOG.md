@@ -2,6 +2,139 @@
 
 Each build phase from SPEC.md adds an entry here, so a new chat knows what's done.
 
+## Phase 4: The delivery loop
+
+**Status:** built. Test it on an iPad against the Phase 4 "Done when" list.
+
+### What works
+
+- **Shifts** (`js/game/shift.js`): the pizza hour, 6:00 to 7:00 PM, lasts 8 real minutes (1 in-game minute = 8 s).
+  - **The clock** runs in the fixed 60 Hz step, so pausing stops it. It turns red in the last 5 in-game minutes, and "5 MINUTES LEFT!" shows at 6:55.
+  - **The order flow:** the first order comes 2.5 s into the shift. Grab a pizza from a pad, deliver it, watch the results, and the next order comes 3 s after they go.
+  - **Strikes:** 3 per shift, shown as pizza slices that crack and grey out from the right. You get one when an order runs out of time ("ORDER CANCELLED!"), when a Hot and Fresh pizza arrives under 70 heat ("TOO COLD!"), or when the pizza's heat or condition hits 0. The next order comes 3 s after a failed one.
+  - **3 strikes:** a 1.4 s beat (so you see the third slice crack), then FIRED. You keep 75% of the run's cash.
+  - **7:00 PM:** SHIFT COMPLETE. An order still going is dropped with no strike.
+  - **Clock Out:** banks 100% of the run's cash and takes you back to HQ.
+  - **Overtime:** the next shift starts at once, where you stand and with the pizza you carry. Shift number +1, pay x1.25 per shift (x1.25, x1.56, x1.95 ...).
+  - **Banked cash** is kept for the session (`shift.bank`). Phase 8 saves it.
+- **Orders** (`js/game/orders.js`): Standard, Rush and Hot and Fresh.
+  - **Rush:** par x0.7, pay x1.5.
+  - **Hot and Fresh:** heat must be 70+ on arrival, pay x1.5.
+  - **Mix:** 34% special orders in shift 1, +8% a shift, up to 70%.
+  - **Doors:** any of the 45, but not one of the last 8, and at least 35 m from where the pizza starts.
+  - **Par time:** the route (you to the nearest pad to the door, or you to the door if you hold a pizza) x 1.2, ÷ 11 m/s, + 10 s. Max time = par x 2.2.
+  - **Tags:** RUSH, HOT AND FRESH and WINDOW.
+- **Scoring** (`js/game/scoring.js`):
+  - **Delivery score (0 to 110):**
+    - Speed, up to 60: full at 0.6 x par or under, falling to 0 at max time.
+    - Condition, up to 20: condition ÷ 5.
+    - Heat, up to 10: heat ÷ 10.
+    - Style, up to 20: the delivery's style points ÷ 100.
+  - **Ranks:** D (Doughy) to SSS (SSScrumptious) at the spec's scores, with pay x1.0 to x3.0.
+  - **Pay:** ($25 + route metres x $0.08) x rank x order type x overtime, x0.8 when the pizza rating is under 2.5. Tip = customer stars x $5. Grandma Rosa doubles it for S or better.
+  - **Customer stars (1 to 5):** (heat + condition) ÷ 40, rounded.
+  - **Pizza rating:** the average of the last 10 customers' stars, shown as 5 part-filled stars. It starts at 3.
+  - **Combo and style:** every move in the spec's style table that exists so far scores.
+    - Moves: dash, slide (+1 per 0.1 s), double jump, vault, mantle, wall kick (x1.5 per chained kick), roll, big roll after a 15 m+ fall, rooftop gap over 8 m, Pizza Step and the delivery throw.
+    - A move within 2.5 s of the last adds +0.1 to the multiplier (x1 to x5). Points = style x multiplier.
+    - The combo drops after 2.5 s with no move (it stays up while you slide), a hard landing or a splat.
+    - Words: x1.5 "Nice!", x2 "Saucy!", x3 "Spicy!", x4 "Extra Cheese!", x5 "PIZZAZZ!".
+    - Style earned since the order arrived counts towards the delivery.
+- **Customers:**
+  - **The cast:** the 10 named regulars from SPEC.md, each with lines for the order, waiting, great, good, meh and bad deliveries, and failing.
+  - **Who orders:** today's doors have Grandma Rosa, Cat Lady Margo and Gamer Kid. Every other door has a local with a seeded name and look (the same person every time) and lines picked from a list.
+  - **At the door** (`js/world/customer.js`): they wait in the doorway, or lean out of an upstairs window. They watch you come, wave when you're within 20 m with the pizza, then react:
+    - A or better: claps and hops.
+    - B or C: waves.
+    - D, or a failed order: arms crossed and a head shake.
+  - **Speech bubble** (`js/ui/speech.js`): pinned over their head while you're within 45 m ("Is that my pizza?"). After a failed order it shows their line. After a delivery, the results panel's bubble has their line.
+- **The courier reacts** to the rank if you're stood still: a backflip for SSS, a fist pump for S and SS, a thumbs up for A and B, a shrug for C and D. Moving cancels it.
+- **HUD** (`js/ui/shiftHud.js`, `js/ui/combo.js`, `js/ui/hud.js`): every element in the HUD table except tool slots, police heat and the thief ones (threat arrows, snatch prompt, Hide prompt).
+  - **Top-left:** the shift clock with a thin 6-to-7 bar, the strike slices and "SHIFT 2", above the minimap.
+  - **Order card** (under the compass): customer, address, district, tag pills, the time left and a timer bar (green to par, yellow to 1.6x par, red to max, flashing red near the end), and "GRAB THE PIZZA" or "DELIVER".
+  - **Top-right:** cash ("$1,240", with "+$85" flying into it and counting up) and the pizza rating stars.
+  - **Left-middle:** the combo meter (word, multiplier, draining bar, ticking points; hidden at no combo) and the move feed (the last 3 moves, "+25 WALL KICK").
+  - **Bottom-centre:** the ability pips above the pizza status (double jump, air dash, throw ready) and the speed in km/h beside it, on the joystick side.
+  - **Speed lines** over the screen from 12 m/s, full at 16 m/s.
+  - **Toasts** (right edge): strikes and overtime pay.
+  - **Left-handed:** everything that sits by a corner mirrors.
+- **Screens:**
+  - **New order** (`js/ui/screens/newOrder.js`): a phone slides in from the right with a buzz, shows the order for 3 s (customer, their message, address, tags, distance, par, rough pay), then shrinks into the order card. It never takes touches.
+  - **Delivery result** (`js/ui/screens/deliveryResult.js`): the rank letter stamps down with a shake (SSS shimmers gold). Then a panel counts up time vs par, style, condition, heat, stars, pay and tip to the total, with the customer's bubble under it. "+$98" flies into the cash, and it goes after 2.5 s. Play carries on underneath.
+  - **Shift Complete** (placeholder, `js/ui/screens/shiftComplete.js`): the shift's stats and big Overtime and Clock Out buttons. The courier strikes the victory pose.
+  - **FIRED** (placeholder, `js/ui/screens/fired.js`): everything goes dark but a spotlight on the slumped courier. "FIRED!" slams on with a line from the boss, a stats strip shows, and a big Try Again starts a new run.
+  - **Shift intro** (placeholder, `js/ui/screens/shiftIntro.js`): the game now opens on it, with the rules, what you've banked and Start Shift. After clocking out it says what you banked.
+- **Waypoint:** with no pizza it points at the nearest pad (white). With a pizza and an order, it points at the door, with the beam and the minimap diamond in the order type's colour (yellow Standard, red Rush, orange Hot and Fresh).
+- **Debug panel:**
+  - **Shift:** the clock, phase, strikes, order, last result (every part of the score), cash, banked, rating and combo.
+  - **Buttons:** Start new run, Order: Standard / Rush / Hot and Fresh, Deliver now, Drop order, Fail order, Strike, Ruin pizza, Clock +1 min, Clock to 6:54, End shift, Go to door, Go 38 m back and Nearest door.
+  - **All doors:** tap one for an order there, a pizza and a trip to it.
+
+### Tested (scripted, in a headless browser, at 1080 × 810, 1194 × 834 and 1366 × 1024)
+
+- **The whole loop:** Start Shift, the phone, the order card, the customer and bubble at the door, the delivery result, the cash counting up, failed orders, FIRED, Try Again, Shift Complete, Overtime (shift 2, pay x1.25) and Clock Out (banks 100%, back to the shift intro).
+- **Faster deliveries get better ranks and more pay:** the same 728 m order (par 1:16) at 0.3, 0.8, 1.2, 1.6 and 2.0 x par (with no style) scored 90, 83, 68, 53 and 38: ranks S, A, B, C and D, paying $191, $158, $133, $117 and $108.
+- **Strikes:** a late order, a cold Hot and Fresh and a ruined pizza each give one, and the third goes to FIRED with 75% of the cash banked.
+- **Real time:** with a shortened clock, orders kept coming, deliveries and a late order ran through on their own, with left-handed mode on.
+- **The Playground** has no shift (deliveries work as in Phase 2), and switching back to the city starts a new run. Pausing stops the clock.
+- **No console errors.** As before, there's no GPU in the test browser, so the frame rate needs checking on an iPad.
+
+### Choices that fill gaps in, or differ from, SPEC.md
+
+- **The results don't stop play.** The panel takes no touches and the clock keeps going, so you can run for the pad while it counts up. Only Phase 6's card pick stops the clock (`shift.clockPaused`).
+- **The door stays lit during the results** so its celebration shows, but it takes no second pizza. It goes dark when the results do.
+- **Pads always give a pizza** when you have none, even before the order comes. A pizza you hold when an order is cancelled stays with you.
+- **The par route** goes through the nearest pad unless you already hold a pizza. Straight lines x 1.2 stand in for real paths.
+- **A failed order counts as 1 star** in the pizza rating.
+- **SSS needs style:** a perfect, instant delivery with no style scores 90 (S). SS needs 200 style points and SSS 1,000, as the spec's table works out.
+- **The game opens on a placeholder Shift intro** (screen 5), so there's a moment before the clock starts. Phase 8 puts the title and menus in front of it.
+- **Cash and rating** sit left of the Pause button. Phase 10's Emote button will need them to move left when it shows.
+- **No blur behind the end screens,** because the world keeps drawing behind them (the blur costs a lot on an iPad).
+- **Speed lines** are two pre-drawn layers that flicker in turn, so only opacity changes.
+- **The Throw pip** only shows while you have a pizza. Jump and Dash always show, greyed out while they're used up.
+
+### Hooks added to earlier files
+
+| File | Hook |
+| --- | --- |
+| `js/anim/animator.js` | Lab pose mode takes `osc: [{ joint, amp, hz }]` to wobble joints (clapping, head shakes). |
+| `js/ui/hud.js` | `updateHud(pizza, player)` (the player adds the speed, pips and speed lines). It sets up `shiftHud.js` and `combo.js`. |
+| `js/main.js` | New states `SHIFT_INTRO`, `SHIFT_COMPLETE` and `FIRED`. It creates `Scoring`, `PizzaRating`, `Shift` and `CustomerView`. The practice route is gone. New debug sections, and `ToppingSpeed.shift`, `.scoring`, `.rating`, `.debugOrder()` and `.deliverNow()` for the Web Inspector. |
+| `js/config.js` | `SHIFT`, `ORDERS`, `SCORING`, `HUD` and `CUSTOMER`. `DEBUG.showInfoBar` is now off. |
+| `css/style.css` | Everything above. The pop-ups and the pizza status note moved up for the pips, and the info bar moved under the order card. |
+
+### Files added beyond the SPEC.md file list
+
+| File | Why |
+| --- | --- |
+| `js/ui/shiftHud.js` | The clock, strikes, shift number, order card, cash, rating and toasts. |
+| `js/ui/combo.js` | The combo meter and move feed. |
+| `js/ui/speech.js` | The customer's speech bubble, pinned in the world. |
+| `js/world/customer.js` | The customer at the order's door. |
+
+### Notes for later phases
+
+- **Phase 5:**
+  - **Strikes:** a thief escaping and "Busted" call `shift.fail('stolen')` or `shift.fail('busted')` (add the words to the FAILED text in `main.js`).
+  - **Combo:** getting grabbed calls `scoring.breakCombo('grabbed')`.
+  - **Style:** `scoring.addMove('stun', CONFIG.SCORING.style.stun)`, `'stomp'` and `'nearMiss'` (cars) are ready.
+  - **HUD:** police heat goes under the rating in `#hud-tr`. Threat arrows and the snatch prompt go in `#hud`. The run stats have `thievesStomped`.
+  - **Difficulty:** `shift.shiftNum` drives the thief numbers.
+- **Phase 6:**
+  - **Card pick:** it goes where `shift.update()` moves from `result` to `waiting` (see the comment), with `shift.clockPaused = true` while it shows.
+  - **Card rarity:** use `shift.result.rank`.
+  - **Perks:** Combo Keeper sets `scoring.windowBonus = 1`. Golden Crust passes 1 as `rankFor(score, steps)`'s `steps`. Extra strikes raise `shift.maxStrikes` (the slices redraw).
+  - **Tool slots** go above the touch buttons. The HUD already leaves that space.
+- **Phase 7a:**
+  - **New order types:** Fragile (Margo), Rooftop Party (Max), Big Order (the Twins), VIP (Mayor Cheddar, with a rating of 4.5+ making them twice as common: `CONFIG.SCORING.ratingVipAt`), Mystery and Moving Target. Add each to `CONFIG.ORDERS.types` and `specialWeights`.
+  - **Customers:** Dee should usually be Rush and Kai Hot and Fresh.
+  - **Doors:** new districts' doors need their `customers` lists.
+- **Phase 8:**
+  - **Saving:** save `shift.bank` and the rating's `history`.
+  - **Screens:** the real Shift intro, Shift Complete and FIRED ("Hold JUMP to try again" and a Menu button) replace the placeholders. Pause gets Restart Shift and Quit.
+- **Phase 9:** sounds for the phone buzz, rank stamps, cash register, strike buzzer, combo ticks, combo-lost thunk, fired sting and shift-complete fanfare. SSS confetti and slow motion go on the stamp, whose shake is CSS for now.
+- **Phase 11:** near-miss messages can use `result.toNext` and `result.nextRank` ("SSS was 0.8 s away!").
+
 ## Phase 3: The city, part 1
 
 **Status:** built. Test it on an iPad against the Phase 3 "Done when" list.
