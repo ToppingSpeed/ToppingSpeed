@@ -3,13 +3,18 @@
 // a heat thermometer, steam when hot, cracks under 30), big centre text ("DELIVERED!",
 // "PIZZA RUINED!") and small pop-ups ("PIZZA STEP!").
 // Phase 3: navigation. The compass bar (top-centre, compass.js) and the minimap
-// (top-left, minimap.js) both point at the waypoint target. Phase 4 adds the rest of
-// the HUD table (#hud-tl takes the clock and strikes above the minimap).
+// (top-left, minimap.js) both point at the waypoint target.
+// Phase 4: the shift clock, strikes, shift number, order card, cash, rating and toasts
+// (shiftHud.js), the combo meter and move feed (combo.js), and here: the speed
+// ("54 km/h") next to the pizza status, the ability pips above it (double jump, air
+// dash, throw ready) and the speed lines over the whole screen above 12 m/s.
 // DOM is only touched when a shown value changes.
 
 import { CONFIG } from '../config.js';
 import { initCompass } from './compass.js';
 import { initMinimap } from './minimap.js';
+import { initShiftHud } from './shiftHud.js';
+import { initCombo } from './combo.js';
 
 const Z = CONFIG.PIZZA;
 
@@ -28,8 +33,11 @@ let nextPop = 0;
 let bigTimer = null;
 let compass = null;
 let minimap = null;
+let speedEl = null;
+let pipEls = null;
+let linesEl = null;
 
-const shown = { cond: -1, heat: -1, cls: '', note: '' };
+const shown = { cond: -1, heat: -1, cls: '', note: '', kmh: -1, pips: '', lines: -1 };
 const POP_LANE_MS = 700;   // a pop-up keeps its lane this long
 
 const CRACKS =
@@ -44,6 +52,7 @@ export function initHud(uiEl) {
   root.id = 'hud';
   root.className = 'hidden';
   root.innerHTML =
+    '<div id="speed-lines"><div class="sl a"></div><div class="sl b"></div></div>' +
     '<div id="pops"></div>' +
     '<div id="big-text" class="hidden"></div>' +
     '<div id="pizza-status" class="none">' +
@@ -60,6 +69,12 @@ export function initHud(uiEl) {
           '<span class="pz-num">100</span></div>' +
       '</div>' +
       '<div class="pz-note"></div>' +
+      '<div class="pz-pips">' +
+        '<div class="pip jump"><i></i><span>JUMP</span></div>' +
+        '<div class="pip dash"><i></i><span>DASH</span></div>' +
+        '<div class="pip throw"><i></i><span>THROW</span></div>' +
+      '</div>' +
+      '<div class="pz-speed"><b>0</b><span>km/h</span></div>' +
     '</div>';
   uiEl.insertBefore(root, uiEl.firstChild);
   const top = document.createElement('div');
@@ -70,7 +85,17 @@ export function initHud(uiEl) {
   tl.id = 'hud-tl';
   root.appendChild(tl);
   minimap = initMinimap(tl);
+  initShiftHud(root, top, tl);
+  initCombo(root);
   statusEl = root.querySelector('#pizza-status');
+  speedEl = root.querySelector('.pz-speed b');
+  pipEls = {
+    jump: root.querySelector('.pip.jump'),
+    dash: root.querySelector('.pip.dash'),
+    throw: root.querySelector('.pip.throw'),
+  };
+  linesEl = root.querySelector('#speed-lines');
+  drawSpeedLines(root.querySelectorAll('#speed-lines .sl'));
   condFill = root.querySelector('.pz-row.cond .fill');
   condNum = root.querySelector('.pz-row.cond .pz-num');
   heatFill = root.querySelector('.pz-row.heat .fill');
@@ -91,9 +116,43 @@ export function setHudVisible(on) {
   if (root) root.classList.toggle('hidden', !on);
 }
 
-// Called every rendered frame. pizza: the Pizza (js/pizza/pizza.js).
-export function updateHud(pizza) {
+// Speed lines: two pre-drawn layers of streaks from the screen edges, flickering in
+// turn (only opacity changes, so the iPad composites them cheaply).
+function drawSpeedLines(layers) {
+  for (let k = 0; k < layers.length; k++) {
+    const c = document.createElement('canvas');
+    c.width = 1024;
+    c.height = 768;
+    const g = c.getContext('2d');
+    let seed = 1234 + k * 977;
+    const rand = () => {
+      seed = (seed * 16807) % 2147483647;
+      return seed / 2147483647;
+    };
+    g.translate(512, 384);
+    for (let i = 0; i < 90; i++) {
+      const a = rand() * Math.PI * 2;
+      const r0 = 330 + rand() * 120;
+      const r1 = r0 + 200 + rand() * 300;
+      const w = 1.5 + rand() * 3.5;
+      g.strokeStyle = 'rgba(255,255,255,' + (0.35 + rand() * 0.5).toFixed(2) + ')';
+      g.lineWidth = w;
+      g.lineCap = 'round';
+      g.beginPath();
+      g.moveTo(Math.cos(a) * r0 * 1.33, Math.sin(a) * r0);
+      g.lineTo(Math.cos(a) * r1 * 1.33, Math.sin(a) * r1);
+      g.stroke();
+    }
+    layers[k].style.backgroundImage = 'url(' + c.toDataURL('image/png') + ')';
+    c.width = c.height = 1;
+  }
+}
+
+// Called every rendered frame. pizza: the Pizza (js/pizza/pizza.js); player: the
+// Player (js/player/player.js), for the speed, pips and speed lines.
+export function updateHud(pizza, player) {
   if (!root) return;
+  if (player) updateMovement(pizza, player);
   const has = pizza.hasPizza;
   const cond = has ? Math.ceil(pizza.condition) : 0;
   const heat = has ? Math.ceil(pizza.heat) : 0;
@@ -127,6 +186,39 @@ export function updateHud(pizza) {
     noteEl.textContent = note;
     noteEl.classList.toggle('hidden', note === '');
     shown.note = note;
+  }
+}
+
+const H = CONFIG.HUD;
+
+function updateMovement(pizza, player) {
+  const sp = player.hSpeed;
+  const kmh = Math.round(sp * 3.6);
+  if (kmh !== shown.kmh) {
+    speedEl.textContent = String(kmh);
+    shown.kmh = kmh;
+  }
+  // Pips: lit when the move is ready.
+  const inAir = !player.grounded;
+  const dj = player.canDoubleJump;
+  const dash = inAir ? player.airDashes > 0 : player.dashCooldown <= 0;
+  const thr = pizza.hasPizza && pizza.throwReady;
+  const pips = (dj ? 1 : 0) + (dash ? 2 : 0) + (thr ? 4 : 0) + (pizza.hasPizza ? 8 : 0);
+  const key = String(pips);
+  if (key !== shown.pips) {
+    pipEls.jump.classList.toggle('off', !dj);
+    pipEls.dash.classList.toggle('off', !dash);
+    pipEls.throw.classList.toggle('off', !thr);
+    pipEls.throw.classList.toggle('hidden', !pizza.hasPizza);
+    shown.pips = key;
+  }
+  // Speed lines fade in above 12 m/s.
+  const k = Math.max(0, Math.min(1, (sp - H.speedLinesFrom) / (H.speedLinesFull - H.speedLinesFrom)));
+  const o = Math.round(k * H.speedLinesOpacity * 50) / 50;
+  if (o !== shown.lines) {
+    linesEl.style.opacity = String(o);
+    linesEl.classList.toggle('hidden', o <= 0);
+    shown.lines = o;
   }
 }
 

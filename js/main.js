@@ -23,6 +23,21 @@ import { CameraController } from './player/camera.js';
 import { Rig } from './player/rig.js';
 import { Pizza, PizzaView, PZEVENT } from './pizza/pizza.js';
 import { initHud, setHudVisible, updateHud, showBigText, showPop, updateNav, setNavMap } from './ui/hud.js';
+import { Scoring, PizzaRating, deliveryPay } from './game/scoring.js';
+import { Shift, SHEVENT } from './game/shift.js';
+import { lineKindForRank } from './game/orders.js';
+import { CustomerView } from './world/customer.js';
+import { RECIPES } from './anim/recipes.js';
+import {
+  updateShiftHud, holdOrderCard, orderCardRect, showToast, resetCash, formatCash,
+} from './ui/shiftHud.js';
+import { updateCombo } from './ui/combo.js';
+import { initSpeech, say, clearSpeech, updateSpeech } from './ui/speech.js';
+import { showNewOrder, hideNewOrder } from './ui/screens/newOrder.js';
+import { showDeliveryResult, hideDeliveryResult } from './ui/screens/deliveryResult.js';
+import { showShiftComplete, hideShiftComplete } from './ui/screens/shiftComplete.js';
+import { showFired, hideFired } from './ui/screens/fired.js';
+import { showShiftIntro, hideShiftIntro } from './ui/screens/shiftIntro.js';
 import { initFps, setFpsVisible, isFpsVisible, countFrame, resetFps, frameStats } from './ui/fps.js';
 import {
   initErrorCapture, initDebugPanel, addSection, toggleDebug, tickDebug, logError,
@@ -32,6 +47,7 @@ import { showNarrowScreen } from './ui/screens/narrow.js';
 import { showPauseScreen, hidePauseScreen } from './ui/screens/pause.js';
 
 const LOOP = CONFIG.LOOP;
+const SH = CONFIG.SHIFT;
 const FIXED_DT = LOOP.fixedDt;
 const MIN_FRAME_MS = 1000 / LOOP.renderCapFps - LOOP.capToleranceMs;
 
@@ -42,8 +58,12 @@ export const STATE = Object.freeze({
   LOADING: 'loading',
   PLAYING: 'playing',
   PAUSED: 'paused',
-  // Later phases add TITLE, MENU, SHIFT_INTRO, DELIVERY_RESULT, CARD_PICK,
-  // SHIFT_COMPLETE, FIRED and the other screens from SPEC.md.
+  SHIFT_INTRO: 'shiftIntro',         // Phase 4 placeholder: Start Shift
+  SHIFT_COMPLETE: 'shiftComplete',   // 7:00 PM: Overtime or Clock Out
+  FIRED: 'fired',                    // 3 strikes
+  // Later phases add TITLE, MENU, CARD_PICK and the other screens from SPEC.md.
+  // The delivery result and the new-order phone aren't states: play carries on
+  // under them.
 });
 
 export const game = {
@@ -80,7 +100,7 @@ const states = {
           failBoot(err);
           return;
         }
-        setState(STATE.PLAYING);
+        setState(shift.doors.length ? STATE.SHIFT_INTRO : STATE.PLAYING);
         if (window.__tsReady) window.__tsReady();
       });
     },
@@ -110,8 +130,11 @@ const states = {
       pizza.preStep(dt);              // pizza bounce: before the player moves
       player.update(dt, actions);
       pizza.update(dt, actions);
+      scoring.update(dt);
+      updateCourierReaction(dt);
       consumeActions();
       game.simTime += dt;
+      shift.update(dt);               // may end the shift (a state change)
     },
     render(alpha, frameDt) {
       renderPlayer(alpha, frameDt);
@@ -123,7 +146,9 @@ const states = {
       setButtonLabel('throw', deliver ? 'DELIVER' : 'THROW');
       setButtonFlag('throw', 'deliver', deliver);
       setButtonFlag('throw', 'cooldown', !pizza.throwReady && !pizza.aiming);
-      updateHud(pizza);
+      updateHud(pizza, player);
+      updateShiftHud(shift, rating.value, frameDt);
+      updateCombo(scoring, frameDt);
     },
   },
 
@@ -138,6 +163,62 @@ const states = {
     },
     render(alpha) {
       renderPlayer(alpha, 0);
+    },
+  },
+
+  // The world keeps drawing (the courier idles) behind these screens.
+  [STATE.SHIFT_INTRO]: {
+    simulate: false,
+    draw: true,
+    enter() {
+      setHudVisible(false);
+      clearOrderUi();
+      showShiftIntro({ bank: shift.bank, banner: introBanner }, startRunFromIntro);
+      introBanner = '';
+    },
+    exit() {
+      hideShiftIntro();
+    },
+    render(alpha, frameDt) {
+      renderPlayer(1, frameDt);
+    },
+  },
+
+  [STATE.SHIFT_COMPLETE]: {
+    simulate: false,
+    draw: true,
+    enter() {
+      setHudVisible(false);
+      clearOrderUi();
+      stopCourierReaction();
+      rig.anim.setLabMode({ kind: 'recipe', name: 'victory' });
+      showShiftComplete(endInfo, { onOvertime: startOvertime, onClockOut: clockOut });
+    },
+    exit() {
+      hideShiftComplete();
+      rig.anim.setLabMode(null);
+    },
+    render(alpha, frameDt) {
+      renderPlayer(1, frameDt);
+    },
+  },
+
+  [STATE.FIRED]: {
+    simulate: false,
+    draw: true,
+    enter() {
+      setHudVisible(false);
+      clearOrderUi();
+      stopCourierReaction();
+      rig.anim.setLabMode({ kind: 'recipe', name: 'fired' });
+      showFired(endInfo, courierOnScreen(), { onRetry: retryAfterFired });
+    },
+    exit() {
+      hideFired();
+      rig.anim.setLabMode(null);
+    },
+    render(alpha, frameDt) {
+      renderPlayer(1, frameDt);
     },
   },
 };
@@ -181,6 +262,10 @@ let camCtrl = null;
 let pizza = null;
 let pizzaView = null;
 let waypoint = null;
+let scoring = null;
+let rating = null;
+let shift = null;
+let customer = null;
 const focus = new THREE.Vector3();
 
 // Which map to build: the city, or the Parkour Playground (debug panel, or ?map=playground).
@@ -217,10 +302,16 @@ function buildWorld() {
   pizza.setStops(map.pads, map.doors, map.targets);
   pizzaView = new PizzaView(scene, pizza, rig, camera);
   pizza.on(onPizzaEvent);
+  // Scoring listens before the shift, so a throw's style counts towards its delivery.
+  scoring = new Scoring(player, pizza);
+  rating = new PizzaRating();
+  shift = new Shift(pizza, player, scoring, rating);
+  shift.on(onShiftEvent);
+  shift.setMap(map.allDoors || null, map.pads);
+  customer = new CustomerView(scene);
   waypoint = makeWaypoint();
   scene.add(waypoint.group);
   setNavMap(map.minimap || null);
-  resetRoute();
   teleport(map.spawn);
   applyQuality(game.quality);
   renderPlayer(1, 0);
@@ -231,6 +322,9 @@ function buildWorld() {
 // Swaps the map (debug panel). The player, camera and pizza move over to the new one.
 function switchMap(id) {
   if (!MAPS[id] || !map) return;
+  shift.stop();
+  clearOrderUi();
+  stopCourierReaction();
   pizza.clear();
   if (map.setActiveDoor) map.setActiveDoor(null);
   map.dispose();
@@ -241,61 +335,237 @@ function switchMap(id) {
   camCtrl.setWorld(map.collision);
   pizza.setStops(map.pads, map.doors, map.targets);
   setNavMap(map.minimap || null);
-  resetRoute();
+  shift.setMap(map.allDoors || null, map.pads);
   teleport(map.spawn);
   applyQuality(game.quality);
   buildTeleportButtons();
   buildDoorButtons();
   redrawRequested = true;
+  // The city starts a fresh run; the Playground has no shift (combo and style only).
+  if (game.state !== STATE.PLAYING && game.state !== STATE.PAUSED) setState(STATE.PLAYING);
+  if (shift.doors.length) startRun();
 }
 
-// ---------- Practice deliveries (Phase 3) ----------
-// Until orders arrive in Phase 4: the waypoint leads to the pick-up pad, then (once you
-// have a pizza) to a customer door, door after door through the city's 45 doors.
+// ---------- The shift: orders, results and the end screens (Phase 4) ----------
 
-const route = {
-  index: -1,        // into map.allDoors
-  door: null,       // the target door's data
-  pending: false,   // the target hasn't had its pizza yet
-  delivered: 0,
-};
+let introBanner = '';    // e.g. "CLOCKED OUT! +$1,240 banked" on the next shift intro
+let endInfo = null;      // the COMPLETE or FIRED event's info, for its screen
+let lastRuin = '';       // why the pizza was last ruined ('heat' or 'condition')
 
-function resetRoute() {
-  route.index = -1;
-  route.door = null;
-  route.pending = false;
-  route.delivered = 0;
-  if (map && map.setActiveDoor) map.setActiveDoor(null);
+// A new run from shift 1 (Start Shift, Try Again, switching to the city).
+function startRun() {
+  clearOrderUi();
+  resetCash();
+  shift.startRun();
 }
 
-// Makes door i of the city the target (and the live delivery door).
-function setRouteDoor(i) {
-  if (!map || !map.allDoors || map.allDoors.length === 0) return;
-  const n = map.allDoors.length;
-  route.index = ((i % n) + n) % n;
-  route.door = map.allDoors[route.index];
-  route.pending = true;
-  map.setActiveDoor(route.door);
+function startRunFromIntro() {
+  if (game.state !== STATE.SHIFT_INTRO) return;
+  setState(STATE.PLAYING);
+  startRun();
+  requestWakeLock();
+  resumeAudio();
+}
+
+// Overtime: straight into the next shift, from where you stand, with the pizza you carry.
+function startOvertime() {
+  if (game.state !== STATE.SHIFT_COMPLETE) return;
+  setState(STATE.PLAYING);
+  shift.overtime();
+}
+
+// Clock Out: bank the run's cash and go back to HQ.
+function clockOut() {
+  if (game.state !== STATE.SHIFT_COMPLETE) return;
+  const banked = shift.clockOut();
+  backToHq();
+  introBanner = 'CLOCKED OUT!  +' + formatCash(banked) + ' banked';
+  setState(STATE.SHIFT_INTRO);
+}
+
+function retryAfterFired() {
+  if (game.state !== STATE.FIRED) return;
+  backToHq();
+  setState(STATE.PLAYING);
+  startRun();
+}
+
+function backToHq() {
+  pizza.clear();
+  scoring.reset();
+  teleport(map.spawn);
+}
+
+// The live door goes dark and the customer goes in.
+function clearOrderDoor() {
+  if (map.setActiveDoor) map.setActiveDoor(null);
   pizza.setStops(map.pads, map.doors, map.targets);
+  customer.hide();
+  clearSpeech();
 }
 
-function nearestDoorIndex() {
-  let best = 0;
+// Everything about the current order leaves the screen at once.
+function clearOrderUi() {
+  hideNewOrder();
+  hideDeliveryResult();
+  holdOrderCard(false);
+  if (map && customer) clearOrderDoor();
+}
+
+// Roughly what an order pays (B rank, 4 stars), for the phone.
+function payHint(o) {
+  const b = CONFIG.SCORING.ranks.find((r) => r.id === 'B');
+  return deliveryPay({
+    routeMetres: o.routeMetres, rank: b, typePay: o.type.pay, shiftPay: shift.shiftPay,
+    rating: rating.value, stars: 4, tipMul: 1,
+  }).total;
+}
+
+function logLine(text) {
+  moveLog.push(game.simTime.toFixed(1) + ' s  ' + text);
+  if (moveLog.length > CONFIG.DEBUG.moveLogLength) moveLog.shift();
+}
+
+function onShiftEvent(type, v) {
+  switch (type) {
+    case SHEVENT.SHIFT_START:
+      clearOrderUi();
+      showBigText('SHIFT ' + v.shiftNum, 'good', 1600);
+      if (v.overtime) showToast('Overtime: pay x' + shift.shiftPay.toFixed(2), 'good');
+      logLine('shift ' + v.shiftNum + ' started');
+      break;
+    case SHEVENT.ORDER: {
+      hideDeliveryResult();
+      map.setActiveDoor(v.door);
+      pizza.setStops(map.pads, map.doors, map.targets);
+      customer.show(v);
+      say(v.waitingLine, '', 0);
+      holdOrderCard(true);
+      showNewOrder(v, orderCardRect, () => holdOrderCard(false), payHint(v));
+      logLine('order #' + v.n + ': ' + v.type.label + ' for ' + v.customer.name + ', ' + v.address +
+        ' (' + v.routeMetres + ' m, par ' + Math.round(v.par) + ' s)');
+      break;
+    }
+    case SHEVENT.PICKUP:
+      showPop('DELIVER TO ' + v.address.toUpperCase(), 'good');
+      break;
+    case SHEVENT.DELIVERED:
+      // The door stays lit for the celebration, but takes no second pizza.
+      pizza.setStops(map.pads, [], map.targets);
+      showDeliveryResult(v);
+      customer.react(lineKindForRank(v.rank.id), v.rank.id);
+      clearSpeech();   // the result panel's bubble speaks for them
+      startCourierReaction(v.rank.id);
+      logLine('delivered: rank ' + v.rank.id + ' (score ' + Math.round(v.score.total) + ', ' + v.time.toFixed(1) +
+        ' s, par ' + Math.round(v.par) + ' s), ' + formatCash(v.total));
+      break;
+    case SHEVENT.RESULT_DONE:
+      clearOrderDoor();
+      break;
+    case SHEVENT.FAILED: {
+      const text = v.reason === 'late' ? 'ORDER CANCELLED!' : v.reason === 'cold' ? 'TOO COLD!'
+        : lastRuin === 'heat' ? 'PIZZA WENT COLD!' : 'PIZZA RUINED!';
+      showBigText(text, 'bad', 1800);
+      pizza.setStops(map.pads, [], map.targets);
+      customer.react('fail', 'D');
+      say(v.line, 'bad', SH.failedOrderDelay * 1000);
+      logLine('order failed (' + v.reason + ')');
+      break;
+    }
+    case SHEVENT.STRIKE:
+      showToast('STRIKE ' + v.strikes + ' OF ' + v.max + (v.strikes >= v.max ? ': YOU\'RE FIRED!' : ''), 'bad');
+      break;
+    case SHEVENT.WARNING:
+      showBigText(v + ' MINUTES LEFT!', 'bad', 1800);
+      break;
+    case SHEVENT.COMPLETE:
+      endInfo = v;
+      logLine('shift complete');
+      setState(STATE.SHIFT_COMPLETE);
+      break;
+    case SHEVENT.FIRED:
+      endInfo = v;
+      logLine('FIRED');
+      setState(STATE.FIRED);
+      break;
+    default:
+      break;
+  }
+}
+
+// Where the courier is on screen (CSS px), for the FIRED spotlight.
+const _spot = new THREE.Vector3();
+function courierOnScreen() {
+  camera.updateMatrixWorld();
+  _spot.set(player.x, player.y + 1, player.z).project(camera);
+  return { x: (_spot.x + 1) * 0.5 * platform.width, y: (1 - _spot.y) * 0.5 * platform.height };
+}
+
+// The courier's reaction to the rank, if stood still: a backflip for SSS, a fist pump
+// for S and SS, a thumbs up for A and B, a shrug for C and D. Moving cancels it.
+const courierAnim = { name: null, t: 0, dur: 0 };
+
+function startCourierReaction(rankId) {
+  if (player.state !== PSTATE.GROUND || player.hSpeed > 0.6 || input.move.active) return;
+  const name = rankId === 'SSS' ? 'backflip'
+    : rankId === 'SS' || rankId === 'S' ? 'fistPump'
+      : rankId === 'A' || rankId === 'B' ? 'thumbsUp' : 'shrug';
+  rig.anim.setLabMode({ kind: 'recipe', name });
+  courierAnim.name = name;
+  courierAnim.t = 0;
+  courierAnim.dur = (RECIPES[name] ? RECIPES[name].dur : 900) / 1000 + 0.35;
+}
+
+function stopCourierReaction() {
+  if (!courierAnim.name) return;
+  courierAnim.name = null;
+  rig.anim.setLabMode(null);
+}
+
+function updateCourierReaction(dt) {
+  if (!courierAnim.name) return;
+  courierAnim.t += dt;
+  if (courierAnim.t > courierAnim.dur || input.move.active || player.state !== PSTATE.GROUND || player.hSpeed > 0.6) {
+    stopCourierReaction();
+  }
+}
+
+// The door of the order in progress (debug teleports).
+function orderDoor() {
+  return shift && shift.order ? shift.order.door : null;
+}
+
+function nearestDoor() {
+  let best = null;
   let bestD = Infinity;
-  map.allDoors.forEach((d, i) => {
-    const dx = d.position.x - player.x;
-    const dz = d.position.z - player.z;
-    const dd = dx * dx + dz * dz;
+  for (const d of map.allDoors) {
+    const dd = (d.position.x - player.x) ** 2 + (d.position.z - player.z) ** 2;
     if (dd < bestD) {
       bestD = dd;
-      best = i;
+      best = d;
     }
-  });
+  }
   return best;
 }
 
+// Debug: a new order at this door (or a random one), dropping the one in progress.
+function debugOrder(opts) {
+  if (!shift.active) return null;
+  shift.dropOrder();
+  return shift.newOrder(opts);
+}
+
+// Debug: delivers the pizza to the order's door by hand, right now.
+function deliverNow() {
+  const o = shift.order;
+  if (!o || o.status !== 'active' || !map.doors.length) return null;
+  if (!pizza.hasPizza) pizza.give(null);
+  pizza.deliver(map.doors[0], 'hand');
+  return shift.result;
+}
+
 function teleportToDoor(far) {
-  const d = route.door;
+  const d = orderDoor();
   if (!d) return;
   const fx = Math.sin(d.facing);
   const fz = -Math.cos(d.facing);
@@ -329,17 +599,27 @@ const navTarget = { x: 0, y: 0, z: 0, colour: '#FFC93C' };
 const nav = { camYaw: 0, px: 0, py: 0, pz: 0, pyaw: 0, target: null, dots: null };
 const BEAM_HEX = '#' + CONFIG.NAV.beamColour.toString(16).padStart(6, '0');
 
+let waypointColour = -1;
+
 function updateWaypoint(x, y, z) {
   let kind = null;
+  let colour = CONFIG.NAV.beamColour;
+  const o = shift.active ? shift.order : null;
   if (pizza.hasPizza) {
-    // Heading for the door.
-    const door = map.doors.length ? (route.door ? map.doors[0] : nearest(map.doors, x, z)) : null;
+    // Heading for the order's door (in the order type's colour). With no order on the
+    // way, nothing to point at; on the Playground, the nearest practice door.
+    let door = null;
+    if (o && o.status === 'active' && map.doors.length) door = map.doors[0];
+    else if (!shift.active && map.doors.length) door = nearest(map.doors, x, z);
     if (door) {
       kind = 'door';
       navTarget.x = door.x;
       navTarget.y = door.y;
       navTarget.z = door.z;
-      navTarget.colour = BEAM_HEX;
+      if (o && door === map.doors[0] && o.status === 'active') {
+        colour = o.colour;
+        navTarget.colour = o.colourCss;
+      } else navTarget.colour = BEAM_HEX;
     }
   } else if (map.pads.length) {
     const pad = nearest(map.pads, x, z);
@@ -349,8 +629,9 @@ function updateWaypoint(x, y, z) {
     navTarget.z = pad.z;
     navTarget.colour = '#FFFFFF';
   }
-  if (kind !== waypoint.kind || navTarget.x !== waypoint.x || navTarget.z !== waypoint.z) {
-    waypoint.set(kind, navTarget.x, navTarget.y, navTarget.z, CONFIG.NAV.beamColour);
+  if (kind !== waypoint.kind || navTarget.x !== waypoint.x || navTarget.z !== waypoint.z || colour !== waypointColour) {
+    waypoint.set(kind, navTarget.x, navTarget.y, navTarget.z, colour);
+    waypointColour = colour;
   }
   nav.target = kind ? navTarget : null;
 }
@@ -397,6 +678,10 @@ function renderPlayer(alpha, frameDt) {
   if (map.update) map.update(frameDt);
   updateWaypoint(x, y, z);
   waypoint.update(frameDt, camera);
+  customer.update(frameDt, x, z, pizza.hasPizza);
+  camera.updateMatrixWorld();
+  if (customer.visible) updateSpeech(camera, customer.x, customer.headY, customer.z, x, z, platform.width, platform.height);
+  else updateSpeech(camera, null, 0, 0, x, z, platform.width, platform.height);
   nav.camYaw = camCtrl.yaw;
   nav.px = x;
   nav.py = y;
@@ -540,16 +825,9 @@ function onPizzaEvent(type, value) {
     case PZEVENT.PICKED_UP:
       showPop('GOT THE PIZZA!', 'good');
       text = 'picked up a pizza';
-      // Practice route: the next door gets the order.
-      if (map.allDoors && map.allDoors.length) {
-        if (!route.pending) setRouteDoor(route.index + 1);
-        showPop('DELIVER TO ' + route.door.name.toUpperCase(), 'good');
-        text += ' for ' + route.door.name;
-      }
       break;
     case PZEVENT.BOUNCE:
-      showPop('PIZZA STEP!', 'good');
-      text = 'Pizza Step (' + value + ' this jump)';
+      text = 'Pizza Step (' + value + ' this jump)';   // the move feed shows it
       break;
     case PZEVENT.TARGET:
       showPop('DING!', 'good');
@@ -568,20 +846,26 @@ function onPizzaEvent(type, value) {
       text = 'delivery throw missed';
       break;
     case PZEVENT.DELIVERED: {
-      showBigText('DELIVERED!', 'good', 1500);
-      route.delivered++;
-      route.pending = false;
+      // In a shift, the delivery result screen takes over (this runs before the shift's
+      // listener). On the Playground: the Phase 2 messages.
+      if (!shift || !shift.active) {
+        showBigText('DELIVERED!', 'good', 1500);
+        if (value.method === 'throw') showPop(value.metres.toFixed(1) + ' m THROW  +' + value.style + (value.bonus ? '  (x1.5)' : ''), 'good');
+        else showPop('HAND DELIVERY', 'good');
+      }
       if (value.method === 'throw') {
-        showPop(value.metres.toFixed(1) + ' m THROW  +' + value.style + (value.bonus ? '  (x1.5)' : ''), 'good');
         text = 'delivered: ' + value.metres.toFixed(1) + ' m throw, style ' + value.style + (value.midAir ? ', mid-air' : '') + (value.afterKick ? ', after a wall kick' : '');
       } else {
-        showPop('HAND DELIVERY', 'good');
         text = 'delivered by hand';
       }
       break;
     }
     case PZEVENT.RUINED:
-      showBigText(value === 'heat' ? 'PIZZA WENT COLD!' : 'PIZZA RUINED!', 'bad', 1800);
+      lastRuin = value;
+      // With an order on, the shift's FAILED message says it.
+      if (!shift || !shift.active || !shift.order || shift.order.status !== 'active') {
+        showBigText(value === 'heat' ? 'PIZZA WENT COLD!' : 'PIZZA RUINED!', 'bad', 1800);
+      }
       text = 'pizza ruined (' + value + ')';
       break;
     case PZEVENT.WALL:
@@ -676,10 +960,10 @@ function buildDoorButtons() {
   if (doorButtonsEl) doorButtonsEl.remove();
   const before = doorSection.element.children.length;
   if (!map || !map.allDoors) return;
-  doorSection.buttons(map.allDoors.map((d, i) => ({
+  doorSection.buttons(map.allDoors.map((d) => ({
     label: d.id,
     onTap: () => {
-      setRouteDoor(i);
+      if (!debugOrder({ door: d })) return;
       if (!pizza.hasPizza) pizza.give(null);
       teleportToDoor(false);
     },
@@ -749,27 +1033,56 @@ function buildDebugPanel() {
       { label: 'Parkour Playground', isOn: () => mapId === 'playground', onTap: () => switchMap('playground') },
     ]);
 
-  addSection('Delivery doors')
-    .row('Target', () => {
-      if (!map || !map.allDoors) return 'only on Crust City';
-      const d = route.door;
-      if (!d) return 'none yet: grab a pizza (' + map.allDoors.length + ' doors)';
-      const dx = d.position.x - player.x;
-      const dz = d.position.z - player.z;
-      return d.id + ': ' + d.name + '\n' + d.district + ', ' + d.type + (d.customers.length ? ', ' + d.customers.join(', ') : '') +
-        '\n' + Math.round(Math.sqrt(dx * dx + dz * dz)) + ' m away, ' + (pizza.deliverMode ? 'DELIVER' : 'not in range');
+  addSection('Shift')
+    .row('Shift', () => {
+      if (!shift) return '-';
+      if (!shift.run) return 'no run (' + shift.phase + ')' + (shift.doors.length ? '' : ', no orders on this map');
+      return shift.shiftNum + ', ' + shift.clockText + ' (' + Math.round(shift.clock) + ' of ' + SH.realSeconds + ' s), ' + shift.phase +
+        (shift.clockPaused ? ', clock paused' : '') + '\nstrikes ' + shift.strikes + ' of ' + shift.maxStrikes + ', pay x' + shift.shiftPay.toFixed(2);
     })
-    .row('Delivered', () => String(route.delivered))
+    .row('Order', () => {
+      const o = shift && shift.order;
+      if (!o) return 'none';
+      return '#' + o.n + ' ' + o.type.label + ' for ' + o.customer.name + ' (' + o.status + ')\n' + o.address + ', ' + o.district +
+        (o.door.type === 'window' ? ' (window)' : '') + '\n' + o.elapsed.toFixed(1) + ' s, par ' + o.par.toFixed(1) + ', max ' + o.max.toFixed(1) +
+        ', ' + o.routeMetres + ' m' + (o.pickedUp ? ', has pizza' : '');
+    })
+    .row('Last result', () => {
+      const r = shift && shift.result;
+      if (!r) return 'none';
+      const sc = r.score;
+      return r.rank.id + ', score ' + sc.total.toFixed(1) + ' (speed ' + sc.speed.toFixed(1) + ', condition ' + sc.condition.toFixed(1) +
+        ', heat ' + sc.heat.toFixed(1) + ', style ' + sc.style.toFixed(1) + ')\n' + formatCash(r.pay) + ' + ' + formatCash(r.tip) + ' tip, ' + r.stars + ' stars';
+    })
+    .row('Cash', () => (shift ? 'run ' + formatCash(shift.cash) + ', banked ' + formatCash(shift.bank) : '-'))
+    .row('Rating', () => (rating ? rating.value.toFixed(2) + ' (' + rating.history.length + ' customers)' : '-'))
+    .row('Combo', () => (scoring ? 'x' + scoring.mult.toFixed(1) + ' ' + (scoring.word || '') + ', ' + scoring.chain + ' moves, ' +
+      Math.round(scoring.comboTimeLeft * 10) / 10 + ' s left\ndelivery style ' + scoring.deliveryStyle + ', best x' + scoring.bestMult.toFixed(1) : '-'))
     .buttons([
-      { label: 'Previous', onTap: () => setRouteDoor(route.index - 1) },
-      { label: 'Next', onTap: () => setRouteDoor(route.index + 1) },
-      { label: 'Random', onTap: () => map.allDoors && setRouteDoor(Math.floor(Math.random() * map.allDoors.length)) },
-      { label: 'Nearest', onTap: () => map.allDoors && setRouteDoor(nearestDoorIndex()) },
+      { label: 'Start new run', onTap: () => {
+        if (!shift.doors.length) return;
+        if (game.state !== STATE.PLAYING && game.state !== STATE.PAUSED) setState(STATE.PLAYING);
+        startRun();
+      } },
+      { label: 'Order: Standard', onTap: () => debugOrder({ type: 'standard' }) },
+      { label: 'Order: Rush', onTap: () => debugOrder({ type: 'rush' }) },
+      { label: 'Order: Hot and Fresh', onTap: () => debugOrder({ type: 'hot' }) },
+      { label: 'Deliver now', onTap: deliverNow },
+      { label: 'Drop order', onTap: () => {
+        shift.dropOrder();
+        clearOrderUi();
+      } },
+      { label: 'Fail order (strike)', onTap: () => shift.fail('late') },
+      { label: 'Strike', onTap: () => shift.active && shift.strike('debug') },
+      { label: 'Ruin pizza', onTap: () => pizza.damage(1000) },
+      { label: 'Clock +1 min', onTap: () => { shift.clock += SH.realSeconds / SH.gameMinutes; } },
+      { label: 'Clock to 6:54', onTap: () => { shift.clock = Math.max(shift.clock, SH.realSeconds * 54 / 60); } },
+      { label: 'End shift (7:00)', onTap: () => { shift.clock = SH.realSeconds; } },
       { label: 'Go to door', onTap: () => teleportToDoor(false) },
       { label: 'Go 38 m back', onTap: () => teleportToDoor(true) },
-      { label: 'New pizza', onTap: () => pizza.give(null) },
+      { label: 'Nearest door', onTap: () => map.allDoors && debugOrder({ door: nearestDoor() }) },
     ]);
-  doorSection = addSection('All doors (tap: target and go)');
+  doorSection = addSection('All doors (tap: an order there, and go)');
 
   teleportSection = addSection('Teleport');
 
@@ -862,6 +1175,7 @@ function boot() {
   initFps(document.getElementById('fps'));
   initTouch(document.getElementById('touch-layer'), document.getElementById('ui'));
   initHud(document.getElementById('ui'));
+  initSpeech(document.getElementById('hud'));
   initAudio();
   buildDebugPanel();
   onThreeFingerTap(toggleDebug);
@@ -888,13 +1202,17 @@ function boot() {
     get player() { return player; },
     get pizza() { return pizza; },
     get map() { return map; },
-    get route() { return route; },
+    get shift() { return shift; },
+    get scoring() { return scoring; },
+    get rating() { return rating; },
+    get customer() { return customer; },
     get rig() { return rig; },
     get camCtrl() { return camCtrl; },
     teleport: (i) => teleport(map.teleports[i]),
     teleportTo: (t) => teleport(t),
     switchMap,
-    setRouteDoor,
+    debugOrder,
+    deliverNow,
     three: { THREE, get renderer() { return renderer; }, get scene() { return scene; }, get camera() { return camera; } },
   };
 
