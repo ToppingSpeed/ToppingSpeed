@@ -8,6 +8,8 @@
 //                        out -> drop (hit a wall) -> return
 //   carried -> [aiming] -> lobWindup -> lob -> delivered | ground (missed) -> return
 //   carried -> handoff -> delivered                               (walk into the zone)
+//   carried (or out) -> stolen (a thief has it) -> ground (thief stunned) -> carried
+//                                                -> none (the thief got away: lost)
 // Order each step: preStep() (bounce check, before the player moves), player.update(),
 // update(). Other systems listen with pizza.on((type, value) => ...); see PZEVENT.
 //
@@ -40,6 +42,7 @@ export const PIZZA = Object.freeze({
   LOB: 'lob',               // delivery throw in flight
   GROUND: 'ground',         // a missed delivery throw lying on the ground
   HANDOFF: 'handoff',       // the customer is taking it (hand delivery)
+  STOLEN: 'stolen',         // a thief is running off with it (Phase 5; js/ai/thief.js moves it)
 });
 
 export const PZEVENT = Object.freeze({
@@ -60,6 +63,10 @@ export const PZEVENT = Object.freeze({
   RUINED: 'ruined',         // value: 'heat' | 'condition'
   DAMAGE: 'damage',         // value: condition lost
   SOGGY: 'soggy',           // value: heat lost to water
+  STOLEN: 'stolen',         // a thief took it
+  DROPPED: 'dropped',       // a stunned thief dropped it (grab it back)
+  RECOVERED: 'recovered',   // you grabbed it back from a thief
+  LOST: 'lost',             // gone for good; value: 'thief' | 'busted'
 });
 
 // States where the box is out of your hands (you run faster).
@@ -105,6 +112,7 @@ export class Pizza {
     this.cooldown = 0;       // s until you can throw again after a catch
     this.throwId = 0;
     this.bouncesThisAir = 0;
+    this.recovering = false; // on the ground after a thief dropped it (grab = RECOVERED!)
 
     // Hooks for later phases.
     this.extraBounces = 0;   // Bouncy Box perk (Phase 6)
@@ -243,8 +251,49 @@ export class Pizza {
   // Takes the pizza away without a fuss (debug panel, map changes).
   clear() {
     this.cancelAim();
+    this.recovering = false;
     this.setState(PIZZA.NONE);
     this.player.speedMul = 1;
+  }
+
+  // ---------- Thieves and police (Phase 5) ----------
+
+  // Is the box somewhere a thief could grab it off (hovering, dropping or on the ground)?
+  get loose() {
+    return this.state === PIZZA.HOVER || this.state === PIZZA.DROP || this.state === PIZZA.GROUND || this.state === PIZZA.RETURN;
+  }
+
+  // A thief has it. From here js/ai/thief.js moves the box (x, y, z) each step.
+  steal() {
+    if (!this.hasPizza) return;
+    this.cancelAim();
+    this.recovering = false;
+    this.eta = 99;
+    this.setState(PIZZA.STOLEN);
+    this.emit(PZEVENT.STOLEN);
+  }
+
+  // A stunned thief drops it here: it lands on the ground for you to grab.
+  dropAt(x, y, z) {
+    if (this.state !== PIZZA.STOLEN) return;
+    const g = this._g;
+    this.x = this.prevX = x;
+    this.z = this.prevZ = z;
+    this.y = this.prevY = this.world.groundAt(x, z, T.radius * 0.6, y + 0.5, g) ? g.height + T.halfHeight : y;
+    this.vx = this.vy = this.vz = 0;
+    this.recovering = true;
+    this.setState(PIZZA.GROUND);
+    this.emit(PZEVENT.DROPPED);
+  }
+
+  // Gone for good (the thief reached a hideout, or the police took it). why: 'thief' | 'busted'.
+  lose(why) {
+    if (!this.hasPizza) return;
+    this.cancelAim();
+    this.recovering = false;
+    this.setState(PIZZA.NONE);
+    this.player.speedMul = 1;
+    this.emit(PZEVENT.LOST, why);
   }
 
   setState(s) {
@@ -390,8 +439,8 @@ export class Pizza {
       default: break;
     }
 
-    // You run 10% faster while the box is out.
-    p.speedMul = this.isOut ? T.runBoost : 1;
+    // You run 10% faster while the box is out of your hands (or a thief has it).
+    p.speedMul = this.isOut || this.state === PIZZA.STOLEN ? T.runBoost : 1;
   }
 
   // ---------- Throw button ----------
@@ -684,13 +733,17 @@ export class Pizza {
     this.setState(PIZZA.CARRIED);
     this.cooldown = T.catchCooldown;
     this.emit(PZEVENT.CATCH);
+    if (this.recovering) {
+      this.recovering = false;
+      this.emit(PZEVENT.RECOVERED);
+    }
   }
 
   // Bells, buttons and breakables the flying box passes through (once each per throw).
   checkTargets() {
     for (let i = 0; i < this.targets.length; i++) {
       const t = this.targets[i];
-      if (t.lastThrowId === this.throwId) continue;
+      if (t.lastThrowId === this.throwId || t.broken) continue;
       const dx = t.x - this.x;
       const dy = t.y - this.y;
       const dz = t.z - this.z;
@@ -989,6 +1042,11 @@ export class Pizza {
       this.cooldown = 0;
       return;
     }
+    // Dropped by a thief: it waits longer and comes back unharmed.
+    if (this.recovering) {
+      if (this.stateTime >= CONFIG.THIEVES.droppedReturnTime) this.setState(PIZZA.RETURN);
+      return;
+    }
     if (this.stateTime >= D.missReturnTime) {
       this.damage(D.missReturnLoss);
       if (this.hasPizza) this.setState(PIZZA.RETURN);
@@ -1167,6 +1225,17 @@ export class PizzaView {
         a.setAim(false);
         a.react('sad', 1.6);
         break;
+      case PZEVENT.STOLEN:
+        this.offset.set(0, 0, 0);
+        this.offsetLife = 0;
+        a.setHolding(false);
+        a.setAim(false);
+        a.react('shocked', 1.2);
+        break;
+      case PZEVENT.LOST:
+        a.setHolding(false);
+        a.react('sad', 1.6);
+        break;
       default:
         break;
     }
@@ -1184,7 +1253,8 @@ export class PizzaView {
   update(dt, alpha) {
     const z = this.pizza;
     const a = this.anim;
-    const out = z.isOut || z.state === PIZZA.HANDOFF;
+    const stolen = z.state === PIZZA.STOLEN;
+    const out = z.isOut || z.state === PIZZA.HANDOFF || stolen;
 
     // The flying box.
     const g = this.holder;
@@ -1206,14 +1276,14 @@ export class PizzaView {
       g.position.set(x, y, zz);
       const spin = z.prevSpin + (z.spin - z.prevSpin) * alpha;
       // Tip the top towards the camera while it's in the air; flat on the ground.
-      const flying = z.state !== PIZZA.GROUND;
+      const flying = z.state !== PIZZA.GROUND && !stolen;
       const cam = this.camera;
-      g.rotation.y = cam ? Math.atan2(cam.position.x - x, cam.position.z - zz) : 0;
+      g.rotation.y = stolen ? 0 : cam ? Math.atan2(cam.position.x - x, cam.position.z - zz) : 0;
       const wobble = z.state === PIZZA.DROP ? 0.25 * Math.sin(spin * 0.7) : 0;
       this.tilter.rotation.x = (flying ? T.viewTilt : 0) + wobble;
       this.box.group.rotation.y = spin;
       const pulse = z.state === PIZZA.HOVER ? 1 + 0.04 * Math.sin(z.stateTime * 18) : 1;
-      const big = flying ? T.viewScale : 1;
+      const big = flying ? T.viewScale : stolen ? 1.15 : 1;
       g.scale.set(big * pulse, big, big * pulse);
       const probe = this._probe;
       const ground = z.world.groundAt(x, zz, 0.05, y, probe) ? probe.height : y - 50;

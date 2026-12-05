@@ -4,6 +4,8 @@
 // "PIZZA RUINED!") and small pop-ups ("PIZZA STEP!").
 // Phase 3: navigation. The compass bar (top-centre, compass.js) and the minimap
 // (top-left, minimap.js) both point at the waypoint target.
+// Phase 5: threat arrows, "!" marks, the red edge, SHAKE FREE!, the chase timer, the
+// police heat badges and the hide prompt (threat.js).
 // Phase 4: the shift clock, strikes, shift number, order card, cash, rating and toasts
 // (shiftHud.js), the combo meter and move feed (combo.js), and here: the speed
 // ("54 km/h") next to the pizza status, the ability pips above it (double jump, air
@@ -11,10 +13,12 @@
 // DOM is only touched when a shown value changes.
 
 import { CONFIG } from '../config.js';
+import { PIZZA } from '../pizza/pizza.js';
 import { initCompass } from './compass.js';
 import { initMinimap } from './minimap.js';
 import { initShiftHud } from './shiftHud.js';
 import { initCombo } from './combo.js';
+import { initThreatHud } from './threat.js';
 
 const Z = CONFIG.PIZZA;
 
@@ -25,6 +29,7 @@ let condNum = null;
 let heatFill = null;
 let heatNum = null;
 let noteEl = null;
+let tagEl = null;
 let bigEl = null;
 let popsEl = null;
 const pops = [];
@@ -87,6 +92,7 @@ export function initHud(uiEl) {
   minimap = initMinimap(tl);
   initShiftHud(root, top, tl);
   initCombo(root);
+  initThreatHud(root, root.querySelector('#hud-tr'));
   statusEl = root.querySelector('#pizza-status');
   speedEl = root.querySelector('.pz-speed b');
   pipEls = {
@@ -101,6 +107,7 @@ export function initHud(uiEl) {
   heatFill = root.querySelector('.pz-row.heat .fill');
   heatNum = root.querySelector('.pz-row.heat .pz-num');
   noteEl = root.querySelector('.pz-note');
+  tagEl = root.querySelector('.pz-tag');
   bigEl = root.querySelector('#big-text');
   popsEl = root.querySelector('#pops');
   for (let i = 0; i < 4; i++) {
@@ -157,7 +164,9 @@ export function updateHud(pizza, player) {
   const cond = has ? Math.ceil(pizza.condition) : 0;
   const heat = has ? Math.ceil(pizza.heat) : 0;
 
+  const stolen = pizza.state === PIZZA.STOLEN;
   let cls = has ? '' : 'none';
+  if (stolen) cls += ' out stolen';
   if (has) {
     if (pizza.isOut) cls += ' out';
     if (heat >= Z.hotAbove) cls += ' hot';
@@ -169,6 +178,7 @@ export function updateHud(pizza, player) {
   }
   if (cls !== shown.cls) {
     statusEl.className = cls;
+    tagEl.textContent = stolen ? 'STOLEN' : 'OUT';
     shown.cls = cls;
   }
   if (cond !== shown.cond) {
@@ -181,7 +191,7 @@ export function updateHud(pizza, player) {
     heatNum.textContent = heat + '°';
     shown.heat = heat;
   }
-  const note = has ? (pizza.aiming ? 'Slide your thumb to aim, let go to throw' : pizza.deliverMode ? 'Walk into the ring, or hold Throw to aim' : '') : 'No pizza: run over a pick-up pad';
+  const note = stolen ? 'A thief has it: catch them!' : has ? (pizza.aiming ? 'Slide your thumb to aim, let go to throw' : pizza.deliverMode ? 'Walk into the ring, or hold Throw to aim' : '') : 'No pizza: run over a pick-up pad';
   if (note !== shown.note) {
     noteEl.textContent = note;
     noteEl.classList.toggle('hidden', note === '');

@@ -112,6 +112,39 @@ export class CollisionWorld {
     this.built = true;
   }
 
+  // Takes a collider out of the broad phase (parked police cars, roadblocks: Phase 5).
+  // It stays in this.colliders (ids don't change) but is marked dead. Not for the game loop's
+  // every step: it's for things that come and go every few seconds.
+  removeCollider(c) {
+    if (!c || c.dead) return;
+    c.dead = true;
+    const li = this.large.indexOf(c);
+    if (li >= 0) {
+      this.large.splice(li, 1);
+      return;
+    }
+    const cs = this.cellSize;
+    const ix0 = Math.floor(c.minX / cs);
+    const ix1 = Math.floor(c.maxX / cs);
+    const iz0 = Math.floor(c.minZ / cs);
+    const iz1 = Math.floor(c.maxZ / cs);
+    for (let ix = ix0; ix <= ix1; ix++) {
+      for (let iz = iz0; iz <= iz1; iz++) {
+        const list = this.cells.get(this._key(ix, iz));
+        if (!list) continue;
+        const i = list.indexOf(c);
+        if (i >= 0) list.splice(i, 1);
+      }
+    }
+  }
+
+  // Puts a removed collider back (same footprint).
+  restoreCollider(c) {
+    if (!c || !c.dead) return;
+    c.dead = false;
+    if (this.built) this._insert(c);
+  }
+
   _key(ix, iz) {
     return (ix + 32768) * 65536 + (iz + 32768);
   }

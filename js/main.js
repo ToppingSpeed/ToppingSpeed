@@ -10,7 +10,7 @@ import { platform, initPlatform, requestWakeLock } from './platform.js';
 import {
   input, initTouch, setTouchScale, setTouchEnabled, resetTouch, onThreeFingerTap,
   forEachTouch, setShowTouchMarkers, getShowTouchMarkers, setButtonsVisible,
-  setButtonFlag, setButtonLabel, getActivePreset,
+  setButtonFlag, setButtonLabel, setButtonShown, getActivePreset,
 } from './input/touch.js';
 import { actions, readStick, consumeActions, setCameraYaw, releaseAllActions } from './input/actions.js';
 import { initAudio, suspendAudio, resumeAudio, audioStatus, playTestBeep } from './audio/sfx.js';
@@ -21,7 +21,7 @@ import { makeWaypoint } from './world/objects.js';
 import { Player, PSTATE, PEVENT } from './player/player.js';
 import { CameraController } from './player/camera.js';
 import { Rig } from './player/rig.js';
-import { Pizza, PizzaView, PZEVENT } from './pizza/pizza.js';
+import { Pizza, PizzaView, PZEVENT, PIZZA } from './pizza/pizza.js';
 import { initHud, setHudVisible, updateHud, showBigText, showPop, updateNav, setNavMap } from './ui/hud.js';
 import { Scoring, PizzaRating, deliveryPay } from './game/scoring.js';
 import { Shift, SHEVENT } from './game/shift.js';
@@ -45,6 +45,14 @@ import {
 import { showRotateScreen } from './ui/screens/rotate.js';
 import { showNarrowScreen } from './ui/screens/narrow.js';
 import { showPauseScreen, hidePauseScreen } from './ui/screens/pause.js';
+import { NavGrid } from './ai/navgrid.js';
+import { NpcPool } from './ai/npcview.js';
+import { Sight } from './ai/sight.js';
+import { Thieves, TEVENT, TSTATE } from './ai/thief.js';
+import { Police, POEVENT } from './ai/police.js';
+import { Pedestrians } from './ai/pedestrians.js';
+import { Breakables } from './world/breakables.js';
+import { updateThreatHud } from './ui/threat.js';
 
 const LOOP = CONFIG.LOOP;
 const SH = CONFIG.SHIFT;
@@ -126,10 +134,20 @@ const states = {
         setState(STATE.PAUSED);
         return;
       }
+      // A tackle or stomp freezes the action for a moment (hit-stop).
+      if (hitStop > 0) {
+        hitStop -= dt;
+        return;
+      }
       readStick(input.move);
+      if (navGrid) navGrid.budget = CONFIG.NAVGRID.searchesPerStep;
       pizza.preStep(dt);              // pizza bounce: before the player moves
       player.update(dt, actions);
       pizza.update(dt, actions);
+      if (breakables) breakables.update(dt, player);
+      thieves.update(dt, actions);    // reads this step's Jump and Dash taps (tug-of-war)
+      police.update(dt, actions);
+      peds.update(dt);
       scoring.update(dt);
       updateCourierReaction(dt);
       consumeActions();
@@ -139,13 +157,19 @@ const states = {
     render(alpha, frameDt) {
       renderPlayer(alpha, frameDt);
       setButtonFlag('slide', 'ring', player.rollWarning);
-      const dashReady = player.state === PSTATE.AIR ? player.airDashes > 0 : player.dashCooldown <= 0 || player.state === PSTATE.DASH;
+      // (On a wall run, Dash is an air dash.)
+      const inAir = player.state === PSTATE.AIR || player.state === PSTATE.WALL_RUN;
+      const dashReady = inAir ? player.airDashes > 0 : player.dashCooldown <= 0 || player.state === PSTATE.DASH;
       setButtonFlag('dash', 'cooldown', !dashReady);
       // Throw becomes Deliver near a customer's door.
       const deliver = pizza.deliverMode || pizza.aiming;
       setButtonLabel('throw', deliver ? 'DELIVER' : 'THROW');
       setButtonFlag('throw', 'deliver', deliver);
       setButtonFlag('throw', 'cooldown', !pizza.throwReady && !pizza.aiming);
+      // Hide: only near a hide spot (Exit while hidden).
+      const hidden = player.state === PSTATE.HIDE;
+      setButtonShown('interact', hidden || !!police.nearSpot);
+      setButtonLabel('interact', hidden ? 'EXIT' : 'HIDE');
       updateHud(pizza, player);
       updateShiftHud(shift, rating.value, frameDt);
       updateCombo(scoring, frameDt);
@@ -268,6 +292,18 @@ let shift = null;
 let customer = null;
 const focus = new THREE.Vector3();
 
+// Phase 5: the navigation grid, NPCs, police and breakables.
+let navGrid = null;        // the city's NavGrid (null on the Playground)
+let npcPool = null;
+let sight = null;
+let thieves = null;
+let police = null;
+let peds = null;
+let breakables = null;
+let hitStop = 0;           // s of frozen action left after a tackle or stomp
+let npcsWarm = false;
+const aiCtx = { player: null, pizza: null, shift: null, scoring: null, police: null, breakables: null, sight: null, districtAt: null };
+
 // Which map to build: the city, or the Parkour Playground (debug panel, or ?map=playground).
 const MAPS = {
   city: { label: 'Crust City', create: createCity },
@@ -299,7 +335,6 @@ function buildWorld() {
   rig = new Rig(scene, player);
   player.on(onPlayerEvent);
   pizza = new Pizza(player, map.collision);
-  pizza.setStops(map.pads, map.doors, map.targets);
   pizzaView = new PizzaView(scene, pizza, rig, camera);
   pizza.on(onPizzaEvent);
   // Scoring listens before the shift, so a throw's style counts towards its delivery.
@@ -308,6 +343,9 @@ function buildWorld() {
   shift = new Shift(pizza, player, scoring, rating);
   shift.on(onShiftEvent);
   shift.setMap(map.allDoors || null, map.pads);
+  buildAi();
+  setupAi();
+  pizza.setStops(map.pads, map.doors, map.targets);
   customer = new CustomerView(scene);
   waypoint = makeWaypoint();
   scene.add(waypoint.group);
@@ -327,12 +365,18 @@ function switchMap(id) {
   stopCourierReaction();
   pizza.clear();
   if (map.setActiveDoor) map.setActiveDoor(null);
+  thieves.clear();
+  police.clear();
+  peds.clear();
+  player.release();
+  if (player.state === PSTATE.HIDE) player.exitHide();
   map.dispose();
   mapId = id;
   map = MAPS[id].create(scene);
   player.world = map.collision;
   pizza.world = map.collision;
   camCtrl.setWorld(map.collision);
+  setupAi();
   pizza.setStops(map.pads, map.doors, map.targets);
   setNavMap(map.minimap || null);
   shift.setMap(map.allDoors || null, map.pads);
@@ -346,6 +390,187 @@ function switchMap(id) {
   if (shift.doors.length) startRun();
 }
 
+// ---------- Thieves, police, pedestrians and breakables (Phase 5) ----------
+
+function buildAi() {
+  sight = new Sight();
+  sight.setCamera(camera);
+  npcPool = new NpcPool(scene);
+  thieves = new Thieves(scene, npcPool);
+  police = new Police(scene, npcPool);
+  peds = new Pedestrians(scene);
+  aiCtx.player = player;
+  aiCtx.pizza = pizza;
+  aiCtx.shift = shift;
+  aiCtx.scoring = scoring;
+  aiCtx.police = police;
+  aiCtx.sight = sight;
+  aiCtx.districtAt = districtAt;
+  thieves.bind(aiCtx);
+  police.bind(aiCtx);
+  peds.bind(aiCtx);
+  thieves.on(onThiefEvent);
+  police.on(onPoliceEvent);
+}
+
+// The current map's nav grid and breakables (the city has them; the Playground doesn't).
+function setupAi() {
+  if (breakables) {
+    breakables.dispose();
+    breakables = null;
+  }
+  navGrid = null;
+  if (map.navBounds) {
+    navGrid = new NavGrid(map.collision, map.navBounds);
+    breakables = new Breakables(scene, map.breakableSpecs);
+    breakables.onSmash = onSmash;
+    map.targets = breakables.targets;    // the thrown pizza smashes them too
+    const st = navGrid.stats;
+    logLine('nav grid: ' + st.nodes + ' nodes, ' + st.climbLinks + ' climb links, ' + st.gapLinks + ' gap links (' + Math.round(navGrid.buildMs) + ' ms)');
+  }
+  aiCtx.breakables = breakables;
+  sight.setWorld(map.collision);
+  thieves.setMap(navGrid, map.collision, map);
+  police.setMap(navGrid, map.collision, map);
+  peds.setMap(navGrid, map.collision);
+  // Build the thieves and cops once up front, so none is built mid-chase.
+  if (navGrid && !npcsWarm) {
+    npcsWarm = true;
+    npcPool.prewarm('snatcher', 2);
+    npcPool.prewarm('sprinter', 1);
+    npcPool.prewarm('rat', 1);
+    npcPool.prewarm('bikeBandit', 1);
+    npcPool.prewarm('cop', 3);
+  }
+}
+
+// Everyone goes home (new run, back to HQ).
+function clearAi() {
+  thieves.clear();
+  police.clear();
+  player.release();
+  hitStop = 0;
+}
+
+function onSmash(rec, byPlayer) {
+  if (!byPlayer) return;
+  scoring.addMove('smash', CONFIG.SCORING.style.smash);
+  police.chaos(CONFIG.POLICE.chaos.breakable);
+  logLine('smashed a ' + rec.kind);
+}
+
+function onThiefEvent(type, v) {
+  switch (type) {
+    case TEVENT.SPAWN:
+      logLine('thief: ' + v.type.name + ' appeared ' + Math.round(v.distance || 0) + ' m away');
+      break;
+    case TEVENT.LUNGE:
+      logLine(v.type.name + ' lunges');
+      break;
+    case TEVENT.GRAB:
+      stopCourierReaction();
+      logLine(v.type.name + ' grabbed the pizza: tug-of-war');
+      break;
+    case TEVENT.SHOOK_FREE:
+      showPop('SHOOK FREE!', 'good');
+      logLine('shook the thief off (pizza -' + CONFIG.THIEVES.tugLoss + ')');
+      break;
+    case TEVENT.STOLEN:
+      showBigText('PIZZA STOLEN!', 'bad', 1600);
+      logLine(v.type.name + ' stole the pizza');
+      break;
+    case TEVENT.STUNNED:
+      logLine('thief stunned (' + v.how + ')');
+      break;
+    case TEVENT.DROPPED:
+      showPop('GRAB IT BACK!', 'good');
+      break;
+    case TEVENT.ESCAPED:
+      // With an order on, the shift's FAILED message says it.
+      if (!shift.active || !shift.order || shift.order.status !== 'failed') showBigText('THIEF GOT AWAY!', 'bad', 1800);
+      logLine(v.type.name + ' got away with the pizza');
+      break;
+    case TEVENT.HIT_STOP:
+      hitStop = Math.max(hitStop, v);
+      break;
+    default:
+      break;
+  }
+}
+
+function onPoliceEvent(type, v) {
+  switch (type) {
+    case POEVENT.STARS:
+      logLine('police heat: ' + v + (v === 1 ? ' star' : ' stars'));
+      break;
+    case POEVENT.WHISTLE:
+      showPop('WHISTLE! A COP SPOTTED YOU', 'bad');
+      break;
+    case POEVENT.TASED:
+      showPop('TASED! SLOWED DOWN', 'bad');
+      rig.anim.flinch();
+      rig.anim.react('shocked', 1.2);
+      logLine('tased');
+      break;
+    case POEVENT.DODGED:
+      showPop('DODGED!', 'good');
+      break;
+    case POEVENT.BUSTED:
+      stopCourierReaction();
+      showBigText('BUSTED!', 'bad', 2000);
+      logLine('BUSTED');
+      break;
+    case POEVENT.BUSTED_DONE:
+      thieves.clear();
+      teleport(map.spawn);
+      break;
+    case POEVENT.HEAT_LOST:
+      showToast('Heat lost', 'good');
+      logLine('lost the police');
+      break;
+    case POEVENT.HIDE:
+      if (v) showPop('THEY SAW YOU HIDE!', 'bad');
+      break;
+    default:
+      break;
+  }
+}
+
+// The courier's pose while a thief tugs at the pizza or a cop has them.
+const TUG_POSE = Object.freeze({ kind: 'pose', name: 'hitFlinch', osc: [{ joint: 'chestTwist', amp: 15, hz: 8 }], carry: 'low' });
+const BUSTED_POSE = Object.freeze({ kind: 'recipe', name: 'busted' });
+let courierHeld = null;
+
+function updateCourierHold() {
+  const want = police.busted ? BUSTED_POSE : thieves.tugger ? TUG_POSE : null;
+  if (want === courierHeld) return;
+  courierHeld = want;
+  rig.anim.setLabMode(want);
+  if (want === TUG_POSE) rig.anim.react('shocked', 0.8);
+}
+
+// Minimap dots: thieves red, cops (and their car and drone) blue.
+const DOTS = [];
+const dotList = [];
+for (let i = 0; i < 16; i++) DOTS.push({ x: 0, z: 0, colour: '' });
+function addDot(x, z, colour) {
+  if (dotList.length >= DOTS.length) return;
+  const d = DOTS[dotList.length];
+  d.x = x;
+  d.z = z;
+  d.colour = colour;
+  dotList.push(d);
+}
+function updateDots() {
+  dotList.length = 0;
+  const H = CONFIG.HUD;
+  for (const t of thieves.list) if (t.active && t.state !== TSTATE.RUN_OFF) addDot(t.agent.x, t.agent.z, H.thiefDotColour);
+  for (const c of police.cops) if (c.active) addDot(c.agent.x, c.agent.z, H.copDotColour);
+  if (police.car && police.car.active) addDot(police.car.x, police.car.z, H.copDotColour);
+  if (police.drone && police.drone.active) addDot(police.drone.x, police.drone.z, H.copDotColour);
+  nav.dots = dotList;
+}
+
 // ---------- The shift: orders, results and the end screens (Phase 4) ----------
 
 let introBanner = '';    // e.g. "CLOCKED OUT! +$1,240 banked" on the next shift intro
@@ -355,6 +580,7 @@ let lastRuin = '';       // why the pizza was last ruined ('heat' or 'condition'
 // A new run from shift 1 (Start Shift, Try Again, switching to the city).
 function startRun() {
   clearOrderUi();
+  clearAi();
   resetCash();
   shift.startRun();
 }
@@ -391,6 +617,7 @@ function retryAfterFired() {
 }
 
 function backToHq() {
+  clearAi();
   pizza.clear();
   scoring.reset();
   teleport(map.spawn);
@@ -464,8 +691,8 @@ function onShiftEvent(type, v) {
       break;
     case SHEVENT.FAILED: {
       const text = v.reason === 'late' ? 'ORDER CANCELLED!' : v.reason === 'cold' ? 'TOO COLD!'
-        : lastRuin === 'heat' ? 'PIZZA WENT COLD!' : 'PIZZA RUINED!';
-      showBigText(text, 'bad', 1800);
+        : v.reason === 'stolen' ? 'THIEF GOT AWAY!' : v.reason === 'busted' ? '' : lastRuin === 'heat' ? 'PIZZA WENT COLD!' : 'PIZZA RUINED!';
+      if (text) showBigText(text, 'bad', 1800);   // (Busted says BUSTED! already)
       pizza.setStops(map.pads, [], map.targets);
       customer.react('fail', 'D');
       say(v.line, 'bad', SH.failedOrderDelay * 1000);
@@ -555,6 +782,15 @@ function debugOrder(opts) {
   return shift.newOrder(opts);
 }
 
+// Debug: a thief of this type 12-30 m away (handing you a pizza to steal if you have none).
+function debugThief(typeId) {
+  if (!thieves || !navGrid) return null;
+  if (!pizza.hasPizza) pizza.give(null);
+  const t = thieves.spawn(typeId, true);
+  if (t && game.state === STATE.PAUSED) redrawRequested = true;
+  return t;
+}
+
 // Debug: delivers the pizza to the order's door by hand, right now.
 function deliverNow() {
   const o = shift.order;
@@ -605,6 +841,17 @@ function updateWaypoint(x, y, z) {
   let kind = null;
   let colour = CONFIG.NAV.beamColour;
   const o = shift.active ? shift.order : null;
+  const carrier = thieves.carrier;
+  if (pizza.state === PIZZA.STOLEN && carrier) {
+    // A thief has it: the compass and minimap point at them (no beam).
+    navTarget.x = carrier.agent.x;
+    navTarget.y = carrier.agent.y;
+    navTarget.z = carrier.agent.z;
+    navTarget.colour = CONFIG.HUD.thiefDotColour;
+    if (waypoint.kind !== null) waypoint.set(null, 0, 0, 0, colour);
+    nav.target = navTarget;
+    return;
+  }
   if (pizza.hasPizza) {
     // Heading for the order's door (in the order type's colour). With no order on the
     // way, nothing to point at; on the Playground, the nearest practice door.
@@ -680,6 +927,16 @@ function renderPlayer(alpha, frameDt) {
   waypoint.update(frameDt, camera);
   customer.update(frameDt, x, z, pizza.hasPizza);
   camera.updateMatrixWorld();
+  // Thieves, cops, pedestrians and the bits of smashed crates.
+  sight.update();
+  const cp = camera.position;
+  thieves.render(frameDt, alpha, cp);
+  police.render(frameDt, alpha, cp);
+  peds.render(frameDt, alpha, cp);
+  if (breakables) breakables.render(frameDt);
+  updateCourierHold();
+  updateDots();
+  updateThreatHud(thieves, police, player, camera, platform.width, platform.height);
   if (customer.visible) updateSpeech(camera, customer.x, customer.headY, customer.z, x, z, platform.width, platform.height);
   else updateSpeech(camera, null, 0, 0, x, z, platform.width, platform.height);
   nav.camYaw = camCtrl.yaw;
@@ -830,8 +1087,15 @@ function onPizzaEvent(type, value) {
       text = 'Pizza Step (' + value + ' this jump)';   // the move feed shows it
       break;
     case PZEVENT.TARGET:
-      showPop('DING!', 'good');
+      if (!value || !value.breakable) showPop('DING!', 'good');   // smashes show in the move feed
       text = 'hit ' + (value && value.name ? value.name : 'a target');
+      break;
+    case PZEVENT.RECOVERED:
+      showBigText('RECOVERED!', 'good', 1400);
+      text = 'pizza recovered from a thief';
+      break;
+    case PZEVENT.LOST:
+      text = 'pizza lost (' + value + ')';
       break;
     case PZEVENT.DAMAGE:
       showPop('-' + value + ' CONDITION', 'bad');
@@ -1082,6 +1346,46 @@ function buildDebugPanel() {
       { label: 'Go 38 m back', onTap: () => teleportToDoor(true) },
       { label: 'Nearest door', onTap: () => map.allDoors && debugOrder({ door: nearestDoor() }) },
     ]);
+  addSection('Thieves and police')
+    .row('Nav grid', () => {
+      if (!navGrid) return 'none on this map';
+      const st = navGrid.stats;
+      return st.nodes + ' nodes (' + st.roofNodes + ' on roofs), ' + st.climbLinks + ' climb links, ' + st.gapLinks + ' gap links\n' +
+        'built in ' + Math.round(navGrid.buildMs) + ' ms, ' + navGrid.searches + ' searches, last ' + navGrid.lastExpansions + ' nodes';
+    })
+    .row('Thieves', () => {
+      if (!thieves || !navGrid) return '-';
+      let s = thieves.activeCount + ' of ' + thieves.maxActive + (thieves.enabled ? '' : ' (off)') +
+        ', next in ' + Math.max(0, thieves.spawnT).toFixed(0) + ' s';
+      for (const t of thieves.list) {
+        if (!t.active) continue;
+        s += '\n' + t.type.name + ': ' + t.state + ', ' + t.distance.toFixed(0) + ' m' + (t.hasBox ? ', HAS THE PIZZA (' + t.escapeT.toFixed(0) + ' s)' : '');
+      }
+      const st = thieves.stats;
+      return s + '\nstolen ' + st.stolen + ', recovered ' + st.recovered + ', got away ' + st.escaped + ', stunned ' + st.stunned;
+    })
+    .row('Police', () => {
+      if (!police || !navGrid) return '-';
+      let cops = 0;
+      for (const c of police.cops) if (c.active) cops++;
+      return 'heat ' + Math.round(police.heat) + ' (' + police.stars + ' stars), ' + (police.copSeesPlayer ? 'SEEN' : 'unseen for ' + police.unseenT.toFixed(0) + ' s') +
+        '\n' + cops + ' cops' + (police.car && police.car.active ? ', patrol car (' + police.car.state + ')' : '') +
+        (police.drone && police.drone.active ? ', drone' : '') + (police.roadblock.active ? ', roadblock' : '') +
+        '\nbusted ' + police.stats.busted + ', lost them ' + police.stats.lost + ', tased ' + police.stats.tased;
+    })
+    .row('Street life', () => (peds && navGrid ? peds.activeCount + ' pedestrians (' + peds.bumped + ' knocked over), ' +
+      (breakables ? breakables.intactCount + ' of ' + breakables.records.length + ' breakables intact' : '') + ', ' + (npcPool ? npcPool.count : 0) + ' NPC bodies built' : '-'))
+    .buttons([
+      { label: 'Snatcher', onTap: () => debugThief('snatcher') },
+      { label: 'Sprinter', onTap: () => debugThief('sprinter') },
+      { label: 'Rooftop Rat', onTap: () => debugThief('rat') },
+      { label: 'Bike Bandit', onTap: () => debugThief('bikeBandit') },
+      { label: 'Clear thieves', onTap: () => thieves && thieves.clear() },
+      { label: 'Thieves spawn', isOn: () => thieves && thieves.enabled, onTap: () => { thieves.enabled = !thieves.enabled; } },
+      { label: 'Heat +100', onTap: () => police && police.chaos(100) },
+      { label: 'Clear heat', onTap: () => police && police.clear() },
+      { label: 'Pedestrians', isOn: () => peds && peds.enabled, onTap: () => { peds.enabled = !peds.enabled; } },
+    ]);
   doorSection = addSection('All doors (tap: an order there, and go)');
 
   teleportSection = addSection('Teleport');
@@ -1208,10 +1512,17 @@ function boot() {
     get customer() { return customer; },
     get rig() { return rig; },
     get camCtrl() { return camCtrl; },
+    get navGrid() { return navGrid; },
+    get thieves() { return thieves; },
+    get police() { return police; },
+    get peds() { return peds; },
+    get breakables() { return breakables; },
+    get npcPool() { return npcPool; },
     teleport: (i) => teleport(map.teleports[i]),
     teleportTo: (t) => teleport(t),
     switchMap,
     debugOrder,
+    debugThief,
     deliverNow,
     three: { THREE, get renderer() { return renderer; }, get scene() { return scene; }, get camera() { return camera; } },
   };

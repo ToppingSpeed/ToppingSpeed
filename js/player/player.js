@@ -5,6 +5,8 @@
 // States: ground (run, idle, crouch walk), air (jumps, wall slide), slide, dash,
 // vault, mantle, roll, stumble (hard landing), splat, water, climb (ladders and
 // drainpipes) and wallRun. Colliders with a `bounce` (awnings, trampolines) launch you.
+// Phase 5: held (a thief's tug-of-war or a cop's arrest: you can't move) and hide (in
+// a dumpster, phone booth or hedge, out of sight), and a slow-down from tasers.
 // Other systems listen with player.on((type, value) => ...); see PEVENT.
 
 import { CONFIG } from '../config.js';
@@ -27,6 +29,8 @@ export const PSTATE = Object.freeze({
   WATER: 'water',
   CLIMB: 'climb',           // on a ladder or drainpipe
   WALL_RUN: 'wallRun',      // running along a wall
+  HELD: 'held',             // grabbed by a thief (tug-of-war) or a cop (Busted): no moving (Phase 5)
+  HIDE: 'hide',             // hiding in a hide spot (Phase 5)
 });
 
 export const PEVENT = Object.freeze({
@@ -55,6 +59,10 @@ export const PEVENT = Object.freeze({
   WALL_RUN: 'wallRun',      // started running along a wall (value: +1 wall on the left, -1 on the right)
   WALL_RUN_JUMP: 'wallRunJump', // jumped off a wall run
   WALL_RUN_END: 'wallRunEnd',// left it (value: 'edge', 'time', 'drop', 'land', 'blocked' or 'dash')
+  HIDE: 'hide',             // went into a hide spot; value: the spot
+  UNHIDE: 'unhide',         // came out of it
+  TASED: 'tased',           // hit by a taser; value: seconds slowed
+  STOMP: 'stomp',           // bounced off a thief's head; value: launch speed
 });
 
 function clamp(v, lo, hi) {
@@ -211,6 +219,13 @@ export class Player {
 
     // Hooks for the pizza (Phase 2): run faster while the box is out.
     this.speedMul = 1;
+    // Phase 5: tasers slow you (slowMul for slowTime seconds); hide spots.
+    this.slowMul = 1;
+    this.slowTime = 0;
+    this.hideSpot = null;
+    this.hideFromX = 0;
+    this.hideFromZ = 0;
+    this.lastLandTime = -99;     // when you last touched down (thieves grab you mid-landing)
     this.wallHitSpeed = 0;   // fastest hit into a wall during the last move()
 
     this.listeners = [];
@@ -285,6 +300,17 @@ export class Player {
   // Pizza bounce: launched straight up off the box top (feet at topY).
   // Called by the pizza before this step's update, so the jump happens this step.
   pizzaBounce(topY, speed) {
+    this.launchUp(topY, speed);
+    this.emit(PEVENT.PIZZA_BOUNCE, speed);
+  }
+
+  // Off a thief's head (Phase 5): the same launch as a pizza step.
+  stompBounce(topY, speed) {
+    this.launchUp(topY, speed);
+    this.emit(PEVENT.STOMP, speed);
+  }
+
+  launchUp(topY, speed) {
     if (this.y < topY) this.y = topY;
     this.vy = speed;
     this.grounded = false;
@@ -297,7 +323,6 @@ export class Player {
     this.refreshAirMoves();
     if (this.height < P.height) this.tryStand();
     this.setState(PSTATE.AIR);
-    this.emit(PEVENT.PIZZA_BOUNCE, speed);
   }
 
   // ---------- Spawning ----------
@@ -323,6 +348,9 @@ export class Player {
     this.climb = null;
     this.climbSpeed = 0;
     this.lastRunCollider = null;
+    this.slowMul = 1;
+    this.slowTime = 0;
+    this.hideSpot = null;
     this.refreshAirMoves();
     this.loseSprint();
     this.safeX = x;
@@ -336,6 +364,60 @@ export class Player {
 
   respawnAtSafeGround() {
     this.spawn(this.safeX, this.safeY + 0.05, this.safeZ, this.safeYaw);
+  }
+
+  // ---------- Phase 5: held, hiding and tasers ----------
+
+  // A thief's grab or a cop's arrest: you stop dead until release().
+  hold() {
+    if (this.state === PSTATE.HELD) return;
+    if (this.state === PSTATE.CLIMB) this.leaveClimb('drop');
+    this.vx = this.vz = 0;
+    if (this.grounded) this.vy = 0;
+    this.slideToggled = false;
+    this.loseSprint();
+    this.setState(PSTATE.HELD);
+  }
+
+  release() {
+    if (this.state !== PSTATE.HELD) return;
+    this.setState(this.grounded ? PSTATE.GROUND : PSTATE.AIR);
+  }
+
+  // Into a hide spot ({ x, y, z, kind }): out of sight and still.
+  enterHide(spot) {
+    if (this.state === PSTATE.HIDE) return;
+    this.hideFromX = this.x;
+    this.hideFromZ = this.z;
+    this.hideSpot = spot;
+    this.vx = this.vy = this.vz = 0;
+    this.loseSprint();
+    this.x = this.prevX = spot.x;
+    this.z = this.prevZ = spot.z;
+    this.setState(PSTATE.HIDE);
+    this.emit(PEVENT.HIDE, spot);
+  }
+
+  // Back out where you went in.
+  exitHide() {
+    if (this.state !== PSTATE.HIDE) return;
+    const s = this.hideSpot;
+    this.x = this.prevX = this.hideFromX;
+    this.z = this.prevZ = this.hideFromZ;
+    if (s) this.yaw = this.prevYaw = headingOf(this.x - s.x, this.z - s.z);
+    this.y += 0.05;
+    this.hideSpot = null;
+    this.grounded = false;
+    this.setState(PSTATE.AIR);
+    this.emit(PEVENT.UNHIDE);
+  }
+
+  // A taser hit: slower for a while (a dash dodges it: the caller checks).
+  tase(seconds, mul) {
+    this.slowTime = seconds;
+    this.slowMul = mul;
+    this.loseSprint();
+    this.emit(PEVENT.TASED, seconds);
   }
 
   // ---------- Fixed step ----------
@@ -360,6 +442,10 @@ export class Player {
     this.kickWait -= dt;
     this.wallImpactTime += dt;
     this.climbCooldown -= dt;
+    if (this.slowTime > 0) {
+      this.slowTime -= dt;
+      if (this.slowTime <= 0) this.slowMul = 1;
+    }
     if (this.stepVisual !== 0) {
       this.stepVisual *= Math.exp(-dt * 18);
       if (Math.abs(this.stepVisual) < 0.002) this.stepVisual = 0;
@@ -401,6 +487,12 @@ export class Player {
       case PSTATE.WATER: this.updateWater(dt); break;
       case PSTATE.CLIMB: this.updateClimb(dt, a); break;
       case PSTATE.WALL_RUN: this.updateWallRun(dt, a); break;
+      case PSTATE.HELD: this.updateHeld(dt); break;
+      case PSTATE.HIDE:
+        this.vx = this.vy = this.vz = 0;
+        if (a.jump.pressed) this.exitHide();
+        this.jumpBuffer = 0;
+        return;
     }
 
     // Walked, slid or rolled onto a trampoline: up you go.
@@ -417,6 +509,19 @@ export class Player {
 
     this.trackSafeGround(dt);
     this.updateRollWarning();
+  }
+
+  // Held: no moving (falls to the ground if grabbed in the air).
+  updateHeld(dt) {
+    this.vx = 0;
+    this.vz = 0;
+    this.jumpBuffer = 0;
+    if (this.grounded) {
+      this.vy = 0;
+      return;
+    }
+    this.vy = Math.max(-P.maxFallSpeed, this.vy - P.gravity * dt);
+    this.move(dt, -Infinity);
   }
 
   // ---------- Ground: run, idle, crouch walk ----------
@@ -478,7 +583,7 @@ export class Player {
       dirX = Math.sin(this.yaw);
       dirZ = -Math.cos(this.yaw);
     }
-    const top = this.crouching ? P.crouch.speed : this.topSpeed * this.speedMul;
+    const top = this.crouching ? P.crouch.speed : this.topSpeed * this.speedMul * this.slowMul;
     const mag = a.moveMag;
 
     if (mag < P.moveDeadInput) {
@@ -761,6 +866,7 @@ export class Player {
 
   land() {
     const impact = this.impactSpeed;
+    this.lastLandTime = this.time;
     const gc = this.ground.collider;
     if (gc && gc.bounce) {
       // Awnings and trampolines catch any fall and fire you back up.

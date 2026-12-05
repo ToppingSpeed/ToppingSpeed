@@ -275,6 +275,19 @@ export class Rig {
       return;
     }
 
+    // Hiding in a dumpster, booth or hedge: out of sight (Phase 5).
+    if (p.state === PSTATE.HIDE) {
+      this.root.visible = false;
+      this.blob.visible = false;
+      this.hidden = true;
+      return;
+    }
+    if (this.hidden) {
+      this.hidden = false;
+      this.root.visible = true;
+      this.anim.snapNext = true;
+    }
+
     // Feed the animator.
     const d = this.d;
     d.state = p.state;

@@ -336,6 +336,22 @@ function buildHouse(kit, lot, delivery, numbers, R) {
   const pathB = F.B(doorA - 0.6, doorA + 0.6, lot.close ? 0 : 2, dF - NB.porchDepth);
   b.rect(pathB[0], pathB[1], pathB[2], pathB[3], y0 + 0.005, 'road', PATH);
 
+  // Phase 5: a hedge to hide in beside the path, and a trash can out by the pavement.
+  const R5 = kit.rand5;
+  const ns = F.f === 'n' || F.f === 's';
+  if (!lot.close && dF - NB.porchDepth > 4 && R5() < NB.hedgeChance) {
+    const ha = doorA < F.La / 2 ? doorA + 2.4 : doorA - 2.4;
+    if (ha > 1.6 && ha < F.La - 1.6) {
+      const hp = F.P(ha, 3.1);
+      kit.hedge(hp[0], y0, hp[1], ns, 2.2);
+    }
+  }
+  if (R5() < NB.trashCanChance) {
+    const ta = doorA + (R5() < 0.5 ? -1.4 : 1.4);
+    const tp = F.P(ta, lot.close ? 0.8 : 2.6);
+    kit.breakable('trashCan', tp[0], y0, tp[1], F.yaw);
+  }
+
   // Front door (a delivery door if picked), with a house number on every house.
   const key = lot.street;
   numbers[key] = (numbers[key] || 0) + 1;

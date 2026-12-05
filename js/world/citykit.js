@@ -83,6 +83,8 @@ export class CityKit {
   constructor() {
     this.b = new WorldBuilder({ chunkSize: CC.chunkSize });
     this.rand = rng(CC.seed);
+    // Phase 5 props draw from their own stream, so the Phase 3 layout stays the same.
+    this.rand5 = rng(CC.seed ^ 0x5a5a5);
 
     const b = this.b;
     b.defineMaterial('city', 0xffffff, { vertexColours: true });
@@ -111,7 +113,11 @@ export class CityKit {
     this.trees = [];        // { x, y, z, scale, seed }
     this.billboards = [];   // { x, y, z, yaw, w, h, design } rooftop ads (objects.js makeBillboards)
     this.doors = [];        // delivery doors (data, see addDoor)
-    this.hideSpots = [];    // { x, y, z, kind } (Phase 5)
+    this.hideSpots = [];    // { x, y, z, kind } where you can hide from the police (Phase 5)
+    this.hideouts = [];     // { x, y, z, yaw, kind: 'door' | 'manhole' } where thieves escape to
+    this.spawnPoints = [];  // { x, y, z, yaw, kind: 'door' | 'manhole' | 'hatch' } where thieves come from
+    this.breakables = [];   // { kind, x, y, z, yaw } crates, trash cans, fruit stands, cones
+    this.roads = [];        // { x0, z0, x1, z1, y } every road strip (manholes, intersections)
     this.teleports = [];    // debug panel
     this.map = { rects: [], discs: [], polys: [] }; // minimap shapes
     this.extraMeshes = [];  // landmarks with their own textures
@@ -141,6 +147,7 @@ export class CityKit {
 
   // A road rectangle (asphalt), drawn on the ground. Also on the minimap.
   road(x0, z0, x1, z1, y) {
+    this.roads.push({ x0: Math.min(x0, x1), z0: Math.min(z0, z1), x1: Math.max(x0, x1), z1: Math.max(z0, z1), y: y || 0 });
     this.b.rect(x0, z0, x1, z1, (y || 0) + 0.005, 'road', COL.asphalt);
     this.mapRect(x0, z0, x1, z1, COL.asphalt, 1);
   }
@@ -648,15 +655,112 @@ export class CityKit {
     }
   }
 
-  // A traffic cone (no collider: kicking through it is fine; Phase 5 makes it breakable).
+  // A traffic cone: a breakable (js/world/breakables.js draws and smashes it).
   cone(x, y, z) {
-    const g = new THREE.ConeGeometry(0.22, 0.7, 10, 1);
-    g.translate(x, y + 0.35, z);
-    this.b.geometry(g, 'city', 0xff7b29);
-    const s = new THREE.CylinderGeometry(0.17, 0.19, 0.1, 10, 1);
-    s.translate(x, y + 0.3, z);
-    this.b.geometry(s, 'city', 0xf4f1e8);
-    this.b.box(x - 0.27, y, z - 0.27, x + 0.27, y + 0.05, z + 0.27, 'city', { colour: 0xff7b29, collide: false });
+    this.breakable('cone', x, y, z, 0);
+  }
+
+  // ---------- Phase 5: breakables, hideouts and thief spawn points ----------
+
+  // kind: 'crate' | 'trashCan' | 'fruitStand' | 'cone'. Drawn by js/world/breakables.js.
+  breakable(kind, x, y, z, yaw) {
+    this.breakables.push({ kind, x, y, z, yaw: yaw || 0 });
+  }
+
+  // A manhole cover in the road: thieves pop out of it and dive back in with your pizza.
+  manhole(x, y, z) {
+    const b = this.b;
+    b.disc(x, z, 0.52, y + 0.012, 'paint', 0x2b2833);
+    b.disc(x, z, 0.44, y + 0.014, 'paint', 0x4a4654);
+    b.rect(x - 0.3, z - 0.03, x + 0.3, z + 0.03, y + 0.016, 'paint', 0x2b2833);
+    b.rect(x - 0.03, z - 0.3, x + 0.03, z + 0.3, y + 0.016, 'paint', 0x2b2833);
+    this.hideouts.push({ x, y, z, yaw: 0, kind: 'manhole' });
+    this.spawnPoints.push({ x, y, z, yaw: 0, kind: 'manhole' });
+    this.mapDisc(x, z, 0.8, 0x2b2833, 3);
+  }
+
+  // A marked alley door: a dark back door with a yellow spray-painted X over it.
+  // Thieves run for these with your pizza (and come out of them).
+  markedDoor(f, u, y) {
+    this.staticDoor(f, u, y, { colour: 0x3a1f2b, noStep: true });
+    const out = 0.04;
+    const cx = fx(f, u, out);
+    const cz = fz(f, u, out);
+    for (const a of [Math.PI / 4, -Math.PI / 4]) {
+      const g = new THREE.BoxGeometry(0.12, 0.9, 0.02);
+      g.rotateZ(a);
+      g.rotateY(f.axis === 'x' ? Math.PI / 2 : 0);
+      g.translate(cx, y + 2.75, cz);
+      this.b.geometry(g, 'city', 0xffc93c);
+    }
+    f.used.push([u - 0.6, u + 0.6, y + 2.2, y + 3.3]);
+    const ox = fx(f, u, 0.9);
+    const oz = fz(f, u, 0.9);
+    this.hideouts.push({ x: ox, y, z: oz, yaw: f.yaw, kind: 'door' });
+    this.spawnPoints.push({ x: ox, y, z: oz, yaw: f.yaw, kind: 'door' });
+    this.mapRect(ox - 0.7, oz - 0.7, ox + 0.7, oz + 0.7, 0xffc93c, 3);
+  }
+
+  // A roof hatch (a stair hut's door): Rooftop Rats come out of these.
+  roofHatch(x, y, z, yaw) {
+    this.spawnPoints.push({ x, y, z, yaw: yaw || 0, kind: 'hatch' });
+  }
+
+  // A hedge you can hide in (a low box of leaves; you crouch inside it).
+  hedge(x, y, z, alongX, len) {
+    const L = (len || 2.4) / 2;
+    const hw = alongX ? L : 0.5;
+    const hd = alongX ? 0.5 : L;
+    this.b.box(x - hw, y, z - hd, x + hw, y + 1.25, z + hd, 'city', { colour: 0x3f8f4f, tag: 'hedge' });
+    this.b.box(x - hw + 0.08, y + 1.25, z - hd + 0.08, x + hw - 0.08, y + 1.35, z + hd - 0.08, 'city', { colour: 0x4fa65c, collide: false });
+    this.hideSpots.push({ x, y, z, kind: 'hedge' });
+    this.mapRect(x - hw, z - hd, x + hw, z + hd, 0x3f8f4f, 3);
+  }
+
+  // Manholes along every road strip (every `spacing` m, in a lane), after the districts.
+  placeManholes(spacing) {
+    const R = this.rand5;
+    for (const r of this.roads) {
+      const alongX = r.x1 - r.x0 >= r.z1 - r.z0;
+      const len = alongX ? r.x1 - r.x0 : r.z1 - r.z0;
+      const n = Math.floor(len / spacing);
+      for (let i = 0; i < n; i++) {
+        const t = (i + 0.3 + R() * 0.4) / Math.max(1, n);
+        const a = (alongX ? r.x0 : r.z0) + t * len;
+        const c = alongX ? (r.z0 + r.z1) / 2 + (R() < 0.5 ? -2 : 2) : (r.x0 + r.x1) / 2 + (R() < 0.5 ? -2 : 2);
+        const x = alongX ? a : c;
+        const z = alongX ? c : a;
+        // Not in a junction (where another road crosses).
+        let inJunction = false;
+        for (const o of this.roads) {
+          if (o === r) continue;
+          if (x > o.x0 - 2 && x < o.x1 + 2 && z > o.z0 - 2 && z < o.z1 + 2) inJunction = true;
+        }
+        if (!inJunction) this.manhole(x, r.y, z);
+      }
+    }
+  }
+
+  // Road junctions: where a road along x meets one along z (crossings, T-junctions and
+  // corners, where the two only touch). The point is the middle of the shared square.
+  intersections() {
+    const list = [];
+    const tol = 1;
+    for (const a of this.roads) {
+      if (a.x1 - a.x0 < a.z1 - a.z0) continue;
+      for (const b of this.roads) {
+        if (b.x1 - b.x0 >= b.z1 - b.z0) continue;
+        // b's width lies along a, and b reaches a.
+        if (b.x0 < a.x0 - tol || b.x1 > a.x1 + tol) continue;
+        if (b.z1 < a.z0 - tol || b.z0 > a.z1 + tol) continue;
+        const x = (b.x0 + b.x1) / 2;
+        const z = (a.z0 + a.z1) / 2;
+        let dup = false;
+        for (const o of list) if (Math.abs(o.x - x) < 2 && Math.abs(o.z - z) < 2) dup = true;
+        if (!dup) list.push({ x, y: Math.max(a.y, b.y), z });
+      }
+    }
+    return list;
   }
 
   // A sign with text drawn into the shared sign atlas. style: 'shop' | 'neon' | 'street'.

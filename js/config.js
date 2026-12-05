@@ -2,7 +2,7 @@
 // Units are metres and seconds; Y is up; north is -Z. Colours are hex. Angles are degrees.
 
 export const CONFIG = {
-  VERSION: '0.4.0 (Phase 4)',
+  VERSION: '0.5.0 (Phase 5)',
 
   // Fixed-step game loop.
   LOOP: {
@@ -671,10 +671,15 @@ export const CONFIG = {
       drainpipeChance: 0.32,
       awningChance: 0.55,
       acUnitChance: 0.6,
+      markedDoorChance: 0.45, // alley back doors marked as thieves' hideouts (Phase 5)
+      fruitStandChance: 0.14, // per shop window: a fruit stand out front...
+      trashCanChance: 0.18,   // ...or a trash can
       colours: [0xb5523b, 0xa0472f, 0xc46a4b, 0x8e3b2e, 0xc98b5b, 0x7a5c58, 0xd9a066, 0x6d6875, 0x9c4f3f],
     },
 
     neighbourhoods: {
+      hedgeChance: 0.3,      // front gardens with a hedge to hide in (Phase 5)
+      trashCanChance: 0.3,   // a trash can out by the path (a breakable)
       lotDepth: 28,
       lotWidth: 20,          // target frontage
       wallHeight: [5.2, 6.2],// m, two storeys
@@ -866,11 +871,211 @@ export const CONFIG = {
       rooftopGapDrop: 2.5,   // m: the ground under the middle of the jump is at least this far below
       pizzaBounce: 40,       // "Pizza Step"
       nearMiss: 30,          // Phase 7b (cars)
-      stun: 50,              // Phase 5
-      stomp: 60,             // Phase 5
+      stun: 50,              // stun a thief (pizza throw, dash tackle)
+      stomp: 60,             // land on a thief
+      bump: 20,              // knock over a pedestrian (adds police heat too)
+      smash: 5,              // smash a crate, trash can, fruit stand or cone
+      shakeFree: 30,         // win a tug-of-war with a thief
+      recovered: 40,         // grab your stolen pizza back
     },
     feedLength: 3,           // moves in the move feed
     feedTime: 2.5,           // s a move stays in the feed
+  },
+
+  // ---------- Phase 5: thieves, police, pedestrians and breakables ----------
+
+  // The navigation grid thieves, cops and pedestrians path on (js/ai/navgrid.js): 1 m
+  // cells, each with up to maxLevels walkable layers (street, dumpster top, fire escape
+  // platforms, roof), linked by steps, vaults, drops, climbs and rooftop gap jumps.
+  NAVGRID: {
+    cell: 1,                 // m
+    tile: 32,                // cells per build tile
+    margin: 4,               // m of grid past the city's edge
+    maxLevels: 6,            // walkable layers kept per cell
+    clearHeight: 1.7,        // m of headroom a walker needs
+    stepHeight: 0.6,         // m a walker steps up without vaulting
+    bodyRadius: 0.32,        // m: cell centres closer than this to a wall are blocked
+    thinWall: 0.6,           // m: colliders thinner than this block edges instead of cells
+    vaultMax: 1.3,           // m: higher than a step, up to this, is a vault
+    mantleMax: 2.6,          // m: climbers mantle up to this
+    drop: { street: 2.2, climber: 7, bike: 0.9 }, // m each movement class jumps down
+    gapMin: 2,               // rooftop gap jumps (climbers only), in cells across
+    gapMax: 6,
+    gapRise: 0.6,            // m a gap jump may land above its take-off...
+    gapFall: 3.5,            // ...or below it
+    gapRoofMin: 3,           // m: only from surfaces this high
+    climbOut: 0.9,           // m from a ladder's wall to its bottom and top cells
+    maxExpansions: 22000,    // A* node expansions per search (bounded: never a long frame)
+    searchesPerStep: 1,      // path requests served per physics step
+    cost: { vault: 1.5, mantle: 3, drop: 1.5, climbPerMetre: 2.2, gap: 2.5, diag: 1.4142, bikePavement: 0.6 },
+  },
+
+  // NPC bodies (js/ai/npcview.js): every part baked into one skinned mesh plus one
+  // outline, with animation level of detail by distance from the camera.
+  NPC: {
+    lodNear: 15,             // m: under this, everything every frame
+    lodMid: 40,              // m: 30 Hz, no outline past here
+    lodFar: 80,              // m: 10 Hz up to here; hidden beyond
+    radius: 0.35,            // m: body radius against walls
+    height: 1.7,
+    gravity: 30,
+    turnRate: 10,            // facing follows the velocity this fast (1/s)
+    accel: 30,               // m/s² towards the wanted speed
+    vaultTime: 0.35,         // s for each traversal
+    mantleTime: 0.55,
+    dropSpeed: 7,            // m/s across while dropping down
+    gapSpeed: 9,             // m/s across a rooftop gap jump
+    climbSpeed: 4,           // m/s up ladders and pipes
+    starColour: 0xffc93c,
+    markColour: '#FF3B3B',
+  },
+
+  // Pizza thieves (SPEC.md "Enemies: thieves and police").
+  THIEVES: {
+    spawnEvery: [20, 40],    // s between spawns while you carry an order's pizza
+    spawnDist: [40, 70],     // m from you, out of camera view
+    maxBase: 1,              // max active = 1 + shift / 2 (rounded down), capped at 5
+    maxPerShift: 0.5,
+    maxCap: 5,
+    giveUpDist: 60,          // m: more than this away...
+    giveUpTime: 15,          // ...for this long, and they give up
+    repath: 0.6,             // s between path updates while chasing
+    // The snatch rule.
+    snatchRadius: 1.2,       // m
+    snatchMaxSpeed: 8,       // m/s: above this you break free automatically
+    landingWindow: 0.3,      // s after landing that counts as "mid-landing"
+    lungeTime: 0.25,         // s of telegraphed lunge before the grab
+    lungeReach: 1.9,         // m: still in reach when the lunge lands
+    lungeMissStun: 0.6,      // s a thief stumbles after a missed lunge
+    tugTime: 0.4,            // s of tug-of-war
+    tugTaps: 2,              // taps of Jump or Dash to shake free (taps during the lunge count)
+    tugLoss: 15,             // pizza condition lost shaking free
+    regrabCooldown: 2.5,     // s before a thief can lunge again
+    // Stuns.
+    stunShake: 1,            // s: you shook them off
+    stunThrow: 1.5,          // s: hit by the thrown pizza
+    stunTackle: 2,           // s: dashed into
+    stunStomp: 2,            // s: landed on
+    tackleRadius: 1.4,       // m: a dash that passes this close
+    stompRadius: 0.95,       // m across...
+    stompHeight: 0.9,        // ...with your feet at least this far above their feet
+    stompBounce: 11,         // m/s up off their head
+    throwHitRadius: 0.6,     // m: a flying box this close to their chest
+    afterStunFlee: 3,        // s a stunned thief (without your pizza) runs away for, then despawns
+    // Running off with your pizza.
+    escapeTime: 20,          // s to catch them
+    hideoutMinDist: 30,      // m: they run for the nearest hideout at least this far away
+    manholeSpacing: 45,      // m between manholes along the roads
+    carrySpeedMul: 0.92,     // a little slower with the box
+    recoverRadius: 1.3,      // m: grab the dropped box
+    droppedReturnTime: 12,   // s a dropped box waits before flying back to you by itself
+    grabLooseRadius: 1.0,    // m: a thief touching the box while it hovers or lies about steals it
+    directChase: 4,          // m: this close (and level) a thief runs straight at you
+    runOffDist: [25, 40],    // m: where a stunned or bored thief runs off to
+    runOffMax: 10,           // s: gone by then whatever happens
+    despawnUnseen: 35,       // m: a thief leaving vanishes once out of view and this far
+    weights: { snatcher: 3, sprinter: 2, rat: 2, bikeBandit: 2 },
+    handOut: 0.38,           // m in front of the chest where a thief holds your box
+    handHeight: 1.0,
+    // The four Phase 5 types. from: first shift they appear.
+    types: {
+      snatcher: { name: 'Snatcher', cast: 'snatcher', speed: 10, nav: 'street', from: 1 },
+      sprinter: { name: 'Sprinter', cast: 'sprinter', speed: 8, burstSpeed: 14, burstTime: 2, cruiseTime: 3, nav: 'street', from: 1 },
+      rat: { name: 'Rooftop Rat', cast: 'rat', speed: 11, nav: 'climber', from: 2 },
+      bikeBandit: { name: 'Bike Bandit', cast: 'bikeBandit', speed: 16, nav: 'bike', from: 3 },
+    },
+    // Threat arrows and the red edge (HUD).
+    arrowRange: 50,
+    edgeRange: 10,
+    markRange: 60,           // "!" over their heads within this
+  },
+
+  // Police heat and the cops (SPEC.md "Police heat").
+  POLICE: {
+    perStar: 100,            // heat points per star
+    maxHeat: 300,
+    chaos: { pedestrian: 15, tackleSeen: 20, breakable: 5, trespassPerSecond: 2, carHit: 10 },
+    drainDelay: 10,          // s with no chaos and no cop seeing you...
+    drainRate: 5,            // ...then heat drains this fast (points per second)
+    sightRange: 45,          // m: a cop with line of sight sees you within this
+    eyeHeight: 1.6,
+    footSpeed: 11,           // m/s
+    spawnDist: [35, 60],     // m from you, out of camera view
+    repath: 0.5,
+    // Busted: touching you this long while you're slow.
+    bustRadius: 1.1,
+    bustTime: 1,
+    bustMaxSpeed: 6,
+    bustedHold: 1.8,         // s of the Busted pose before you're back at HQ
+    // Losing them.
+    hideRadius: 2.4,         // m: the Hide button shows this close to a hide spot
+    hideUnseenTime: 3,       // s hidden and unseen to lose them
+    losLoseTime: 12,         // s out of sight to lose them
+    searchTime: 20,          // s cops look around where they last saw you before leaving
+    // 2 stars: a patrol car parks across an intersection ahead of you.
+    car: { speed: 22, ahead: [30, 70], parkTime: 14, length: 4.6, width: 2.0, height: 1.5 },
+    // 3 stars.
+    taser: { range: 9, minRange: 2.5, windup: 0.6, cooldown: 4, slowTime: 2, slowMul: 0.5, conditionLoss: 10, boltSpeed: 30 },
+    drone: { height: 14, speed: 12, range: 70, lightRadius: 4 },
+    roadblock: { ahead: [45, 90], life: 25, barriers: 2 },
+    foot: [0, 1, 2, 2],      // foot cops at 0, 1, 2 and 3 stars
+    taserCops: [0, 0, 0, 1],
+    // Details.
+    risingFlash: 1,          // s the heat badges flash after heat goes up
+    sightEvery: 0.1,         // s between each cop's line-of-sight checks
+    pullOutRadius: 1.5,      // m: a cop who saw you hide pulls you out from this close
+    standOff: 0.85,          // m: a cop stops this close to you (inside the Busted reach)
+    copSpacing: 0.8,         // m: cops keep this far apart
+    hiddenSeeRadius: 1.2,    // m: even hidden, a cop this close sees you
+    searchWander: 8,         // m: cops look around this far from where they lost you
+    leaveDist: 35,           // m: cops leaving vanish once out of view and this far
+    leaveMax: 12,            // s: gone by then whatever happens
+    spawnEvery: 1.2,         // s between cops arriving while more are due
+    carTurnTime: 0.6,        // s to swing across the junction
+    carBrake: 9,             // m before the junction it starts braking
+    carStopAhead: 7,         // m: a patrol car stops for you this close in front
+    carLeaveDist: 60,        // m it drives on after parking, then vanishes
+    barrier: { length: 2.4, height: 1.0, depth: 0.35 },
+    boltHitRadius: 0.9,      // m: a taser bolt this close hits (unless you're dashing)
+    boltMaxRange: 14,        // m a bolt flies before it fizzles
+    whistleRange: 30,        // m: a cop who spots you this close blows the whistle
+  },
+
+  // Simple pedestrians to bump into (Phase 7b brings the full city crowds).
+  PEDESTRIANS: {
+    count: 16,               // around you at once
+    spawnDist: [22, 70],     // m from you
+    despawnDist: 95,
+    walkSpeed: 1.35,
+    panicSpeed: 4.2,
+    bumpSpeed: 10,           // m/s: run into one this fast and they go flying
+    bumpRadius: 0.75,
+    knockUp: 5.5,            // m/s up when bumped
+    knockAway: 7,            // m/s away from you
+    downTime: 1.6,           // s on the ground before they get up and run
+    panicTime: 6,
+    idleChance: 0.35,        // chance a pedestrian stops for a while at each waypoint
+    idleTime: [1.5, 5],      // s they stand about
+    wanderDist: [6, 20],     // m to the next place they stroll to
+    spawnPerStep: 1,         // at most this many appear per physics step
+    tumbleSpin: 9,           // rad/s head over heels while flying
+    getUpTime: 0.45,
+    seeds: 24,               // different looks to pick from
+  },
+
+  // Crates, trash cans, fruit stands and traffic cones (js/world/breakables.js).
+  BREAKABLES: {
+    smashSpeed: 6,           // m/s: run into one this fast (dashes and slides always smash)
+    respawnTime: 60,         // s until it's back
+    debrisPieces: 48,        // pooled debris
+    debrisLife: 1.4,
+    perBlock: [1, 3],        // Downtown and Neighbourhoods blocks get a few each
+    kinds: {
+      crate: { w: 0.8, h: 0.8, colour: 0xb07d48, radius: 0.55 },
+      trashCan: { w: 0.6, h: 0.95, colour: 0x7d8597, radius: 0.45 },
+      fruitStand: { w: 1.6, h: 1.0, colour: 0x8c5a3c, radius: 0.95 },
+      cone: { w: 0.44, h: 0.7, colour: 0xff7b29, radius: 0.35 },
+    },
   },
 
   // In-game HUD extras (Phase 4).
@@ -888,6 +1093,11 @@ export const CONFIG = {
     orderMaxColour: '#FF6B6B',   // ...red to max
     speechRange: 45,         // m: the customer's speech bubble shows within this
     speechHeight: 0.55,      // m above the customer's head
+    // Phase 5: threats.
+    arrowInset: 0.86,        // threat arrows sit on an ellipse this far out to the screen edge (0-1)
+    markHeight: 0.45,        // m above a thief's head for the "!"
+    thiefDotColour: '#FF3B3B',
+    copDotColour: '#4D8BFF',
   },
 
   // The customer waiting at the door (js/world/customer.js).

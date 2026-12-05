@@ -378,6 +378,10 @@ export function buildDowntown(kit) {
           const ww = Math.min(uw - 3.4, 5.5);
           if (ww > 1.8 && !f.used.some((q) => wu + ww / 2 > q[0] && wu - ww / 2 < q[1] && q[2] < bld.y0 + 3.4 && q[3] > bld.y0 + 0.6)) {
             kit.shopWindow(f, wu, ww, bld.y0 + 0.6, 2.6);
+            // A fruit stand or a trash can out front (breakables, Phase 5).
+            const r5 = kit.rand5();
+            if (r5 < D.fruitStandChance) kit.breakable('fruitStand', fx(f, wu, 1.5), bld.y0, fz(f, wu, 1.5), f.yaw);
+            else if (r5 < D.fruitStandChance + D.trashCanChance) kit.breakable('trashCan', fx(f, wu + ww / 2, 1.2), bld.y0, fz(f, wu + ww / 2, 1.2), f.yaw);
             const awnChance = bld.style === 'shop' ? 0.9 : bld.style === 'office' ? 0.15 : D.awningChance;
             if (R() < awnChance) {
               const aw = Math.min(ww + 0.6, 6);
@@ -416,7 +420,12 @@ export function buildDowntown(kit) {
     } else {
       // Alleys and chimneys: back doors, AC units to climb, dumpsters, drainpipes.
       const narrow = f.kind === 'chimney';
-      if (!narrow && len >= 8 && R() < 0.5) kit.staticDoor(f, f.u0 + 2 + R() * (len - 4), bld.y0, { colour: 0x6c7086, noStep: true });
+      if (!narrow && len >= 8 && R() < 0.5) {
+        const du = f.u0 + 2 + R() * (len - 4);
+        // Some back doors are marked: thieves' hideouts (Phase 5).
+        if (kit.rand5() < D.markedDoorChance) kit.markedDoor(f, du, bld.y0);
+        else kit.staticDoor(f, du, bld.y0, { colour: 0x6c7086, noStep: true });
+      }
       if (!narrow && bld.style !== 'shop' && R() < D.acUnitChance) {
         // A zig-zag column of AC units: each one a jump and a mantle above the last.
         let u = f.u0 + 2 + R() * Math.max(0.5, len - 6);
@@ -432,6 +441,13 @@ export function buildDowntown(kit) {
         if (!f.used.some((q) => u + 1.2 > q[0] && u - 1.2 < q[1] && q[2] < bld.y0 + 1.3)) {
           kit.dumpster(fx(f, u, 0.62), bld.y0, fz(f, u, 0.62), f.yaw);
           f.used.push([u - 1.1, u + 1.1, bld.y0, bld.y0 + 1.3]);
+          // Crates and trash cans by the dumpster (breakables, Phase 5).
+          const R5 = kit.rand5;
+          const bu = u + (R5() < 0.5 ? -1.75 : 1.75);
+          if (bu > f.u0 + 0.6 && bu < f.u1 - 0.6 && !f.used.some((q) => bu + 0.5 > q[0] && bu - 0.5 < q[1] && q[2] < bld.y0 + 1)) {
+            kit.breakable(R5() < 0.55 ? 'crate' : 'trashCan', fx(f, bu, 0.55), bld.y0, fz(f, bu, 0.55), f.yaw);
+            f.used.push([bu - 0.5, bu + 0.5, bld.y0, bld.y0 + 1]);
+          }
         }
       }
       if (bld.style !== 'shop' && bld.style !== 'warehouse' && R() < D.drainpipeChance * 0.6) {
@@ -730,7 +746,10 @@ function buildRoof(kit, bld, R) {
   } else if (w >= 6 && d >= 6 && R() < 0.55) {
     const hx = bld.x0 + 1 + R() * (w - 4.5);
     const hz = bld.z0 + 1 + R() * (d - 4.5);
-    if (free(hx, hz, hx + 2.6, hz + 2.6)) kit.roofBox(hx, hz, hx + 2.6, hz + 2.6, y, 2.6, shade(bld.colour, 0.75), 'stair hut');
+    if (free(hx, hz, hx + 2.6, hz + 2.6)) {
+      kit.roofBox(hx, hz, hx + 2.6, hz + 2.6, y, 2.6, shade(bld.colour, 0.75), 'stair hut');
+      kit.roofHatch(hx + 1.3, y, hz + 3.4, Math.PI);   // its door faces south (Rooftop Rats come out, Phase 5)
+    }
   }
   if (w >= 6 && d >= 6 && R() < 0.3) {
     const sx = bld.x0 + 1.5 + R() * (w - 5), sz = bld.z0 + 1.5 + R() * (d - 4);
