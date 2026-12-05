@@ -22,7 +22,7 @@ import { buildDowntown } from './districts/downtown.js';
 import { buildNeighbourhoods } from './districts/neighbourhoods.js';
 import {
   makePickupPad, makeCustomerDoor, makeWindows, makeDoorPanels, makeTextBoards, makeAwnings,
-  makeTrampolines, makeTrees, makeFences,
+  makeTrampolines, makeTrees, makeFences, makeBillboards,
 } from './objects.js';
 
 const CC = CONFIG.CITY;
@@ -224,6 +224,7 @@ export function createCity(scene) {
   const tramps = add(makeTrampolines(kit.trampolines));
   add(makeTrees(kit.trees));
   add(makeFences(kit.fencePanels));
+  add(makeBillboards(kit.billboards));
   for (const a of kit.awnings) a.collider.bounce.onBounce = (v) => awnings.kick(a, v);
   for (const t of kit.trampolines) t.collider.bounce.onBounce = (v) => tramps.kick(t, v);
   for (const m of kit.extraMeshes) scene.add(m);
@@ -267,6 +268,7 @@ export function createCity(scene) {
     stats: {
       windows: kit.windows.length, doorPanels: kit.doorPanels.length, awnings: kit.awnings.length,
       trampolines: kit.trampolines.length, trees: kit.trees.length, fencePanels: kit.fencePanels.length,
+      billboards: kit.billboards.length,
       colliders: built.collision.colliders.length,
       climbables: built.collision.climbables.length, signs: kit.signs.length, plates: kit.plates.length,
       meshes: built.meshes.length,

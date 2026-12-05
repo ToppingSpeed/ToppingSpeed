@@ -1217,3 +1217,109 @@ export function makePizzaSign(x, y, z, radius, spin) {
     dispose: t.dispose,
   };
 }
+
+// ---------- Rooftop billboards ----------
+
+// Eight made-up adverts, drawn into one atlas; every billboard in the city is one quad
+// in one merged mesh. list: [{ x, y, z, yaw, w, h, design (0-7) }]
+const ADS = [
+  { bg: '#E63946', fg: '#FFFFFF', accent: '#FFC93C', title: 'CRUST COLA', line: 'Fizz like nobody is watching' },
+  { bg: '#6A4C93', fg: '#FFC93C', accent: '#FF9F68', title: 'PEPPERONI FM', line: '98.4 · all hits, no crusts' },
+  { bg: '#FFC93C', fg: '#E63946', accent: '#1A1423', title: 'HOT SLICE', line: 'Hot pizza, fast feet' },
+  { bg: '#6EC6FF', fg: '#1D3557', accent: '#FFFFFF', title: 'SPIN CITY', line: 'Laundry · we fold, you roll' },
+  { bg: '#1D3557', fg: '#FFD1E8', accent: '#FF5FA2', title: 'NIGHT OWL', line: 'Diner · open late' },
+  { bg: '#2A9D8F', fg: '#FFFFFF', accent: '#E9C46A', title: 'BASIL BANK', line: 'Grow your dough' },
+  { bg: '#F4A261', fg: '#1A1423', accent: '#FFFFFF', title: 'MOZZA MOTORS', line: 'Cars that stretch' },
+  { bg: '#1A1423', fg: '#FFC93C', accent: '#E63946', title: 'TOPPING SPEED', line: 'Run. Jump. Deliver.' },
+];
+
+export function makeBillboards(list) {
+  const t = tracker();
+  const size = 1024;
+  const cw = 512, ch = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const g = canvas.getContext('2d');
+  const font = (px) => "700 " + px + "px 'Fredoka', ui-rounded, system-ui, sans-serif";
+  ADS.forEach((ad, i) => {
+    const x = (i % 2) * cw, y = Math.floor(i / 2) * ch;
+    g.save();
+    g.translate(x, y);
+    g.fillStyle = ad.bg;
+    g.fillRect(0, 0, cw, ch);
+    // A bold shape behind the words.
+    g.fillStyle = ad.accent;
+    g.globalAlpha = 0.85;
+    g.beginPath();
+    g.arc(cw - 70, ch / 2, 90, 0, TAU);
+    g.fill();
+    g.globalAlpha = 1;
+    // A pizza slice on the right.
+    g.save();
+    g.translate(cw - 70, ch / 2);
+    g.rotate(0.35 * (i % 2 ? 1 : -1));
+    g.fillStyle = '#FFD45E';
+    g.strokeStyle = '#1A1423';
+    g.lineWidth = 7;
+    g.lineJoin = 'round';
+    g.beginPath();
+    g.moveTo(0, 55);
+    g.lineTo(-42, -35);
+    g.quadraticCurveTo(0, -56, 42, -35);
+    g.closePath();
+    g.fill();
+    g.stroke();
+    g.fillStyle = '#E63946';
+    for (const [px, py] of [[-12, -12], [12, -8], [0, 18]]) {
+      g.beginPath();
+      g.arc(px, py, 8, 0, TAU);
+      g.fill();
+    }
+    g.restore();
+    g.textAlign = 'left';
+    g.textBaseline = 'middle';
+    let px = 82;
+    g.font = font(px);
+    while (g.measureText(ad.title).width > cw - 190 && px > 30) {
+      px -= 4;
+      g.font = font(px);
+    }
+    g.lineJoin = 'round';
+    g.lineWidth = px / 7;
+    g.strokeStyle = '#1A1423';
+    g.strokeText(ad.title, 26, ch * 0.42);
+    g.fillStyle = ad.fg;
+    g.fillText(ad.title, 26, ch * 0.42);
+    g.font = font(28);
+    g.fillStyle = ad.fg;
+    g.fillText(ad.line, 28, ch * 0.75);
+    g.strokeStyle = '#1A1423';
+    g.lineWidth = 10;
+    g.strokeRect(5, 5, cw - 10, ch - 10);
+    g.restore();
+  });
+  const tex = t.add(new THREE.CanvasTexture(canvas));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  const geos = [];
+  for (const it of list) {
+    const d = ((it.design % ADS.length) + ADS.length) % ADS.length;
+    const cx = (d % 2) * cw, cy = Math.floor(d / 2) * ch;
+    const q = new THREE.PlaneGeometry(it.w, it.h);
+    const uv = q.attributes.uv;
+    const u0 = cx / size, u1 = (cx + cw) / size;
+    const v1 = 1 - cy / size, v0 = 1 - (cy + ch) / size;
+    for (let k = 0; k < uv.count; k++) uv.setXY(k, uv.getX(k) < 0.5 ? u0 : u1, uv.getY(k) < 0.5 ? v0 : v1);
+    q.applyMatrix4(faceMatrix(_m4, it.x, it.y, it.z, it.yaw, 0, 0, 0, 1, 1, 1));
+    geos.push(q);
+  }
+  if (geos.length === 0) geos.push(new THREE.PlaneGeometry(0.001, 0.001));
+  const geo = t.add(mergeGeometries(geos));
+  for (const q of geos) q.dispose();
+  const mat = t.add(new THREE.MeshBasicMaterial({ map: tex, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }));
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = 'billboards';
+  mesh.matrixAutoUpdate = false;
+  return { group: mesh, dispose: t.dispose };
+}

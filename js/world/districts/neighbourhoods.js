@@ -72,59 +72,6 @@ function lotFrame(lot) {
   return { f, La, Ld, P, B, A, Dd, riseIn, riseOut, yaw };
 }
 
-// A gable roof: thin sloped slabs you see, solid wedges you collide with, and
-// wall-coloured gable ends. Ridge runs along a.
-function gableRoof(kit, F, a0, a1, dF, dB, yE, rise, wallColour, roofColour) {
-  const b = kit.b;
-  const ov = 0.45;
-  const ovs = 0.3;
-  const th = 0.16;
-  const dm = (dF + dB) / 2;
-  const yR = yE + rise;
-  const slope = rise / (dm - dF);
-  const yEo = yE - ov * slope;
-  const df = dF - ov;
-  const db = dB + ov;
-  const A0 = a0 - ovs;
-  const A1 = a1 + ovs;
-  const W = (a, d, y) => {
-    const p = F.P(a, d);
-    return [p[0], y, p[1]];
-  };
-  const c = F.P((a0 + a1) / 2, dm);
-  const batch = b._batch('city', c[0], c[1]);
-  const fwd = [-F.Dd[0], 0, -F.Dd[1]];
-  const back = [F.Dd[0], 0, F.Dd[1]];
-  const left = [-F.A[0], 0, -F.A[1]];
-  const right = [F.A[0], 0, F.A[1]];
-  b._setColour(roofColour);
-  // Front and back slopes (top, underside, edges).
-  for (const [d0, d1, y0, y1, out] of [[df, dm, yEo, yR, fwd], [db, dm, yEo, yR, back]]) {
-    const t0 = W(A0, d0, y0), t1 = W(A1, d0, y0), t2 = W(A1, d1, y1), t3 = W(A0, d1, y1);
-    b._quad(batch, t0, t1, t2, t3, 0, 1, 0);
-    const u0 = W(A0, d0, y0 - th), u1 = W(A1, d0, y0 - th), u2 = W(A1, d1, y1 - th), u3 = W(A0, d1, y1 - th);
-    b._quad(batch, u0, u1, u2, u3, 0, -1, 0);
-    b._quad(batch, t0, t1, u1, u0, out[0], 0, out[2]);
-    b._quad(batch, t0, t3, u3, u0, left[0], 0, left[2]);
-    b._quad(batch, t1, t2, u2, u1, right[0], 0, right[2]);
-  }
-  // Ridge cap.
-  b._setColour(shade(roofColour, 0.75));
-  const r0 = W(A0 - 0.05, dm, yR + 0.08), r1 = W(A1 + 0.05, dm, yR + 0.08);
-  const rb = [Math.min(r0[0], r1[0]) - 0.12, Math.min(r0[2], r1[2]) - 0.12, Math.max(r0[0], r1[0]) + 0.12, Math.max(r0[2], r1[2]) + 0.12];
-  b.box(rb[0], yR - 0.12, rb[1], rb[2], yR + 0.1, rb[3], 'city', { colour: shade(roofColour, 0.75), collide: false });
-  // Gable ends.
-  b._setColour(wallColour);
-  b._tri(batch, W(a0, dF, yE), W(a0, dB, yE), W(a0, dm, yR - 0.05), left[0], 0, left[2]);
-  b._tri(batch, W(a1, dF, yE), W(a1, dB, yE), W(a1, dm, yR - 0.05), right[0], 0, right[2]);
-  // Colliders: two wedges meeting at the ridge.
-  const fb = F.B(A0, A1, df, dm);
-  b.ramp(fb[0], yEo - 0.35, fb[1], fb[2], yR, fb[3], F.riseIn, null, { lowY: yEo, tag: 'roof' });
-  const bb = F.B(A0, A1, dm, db);
-  b.ramp(bb[0], yEo - 0.35, bb[1], bb[2], yR, bb[3], F.riseOut, null, { lowY: yEo, tag: 'roof' });
-  return { yR, yEo, dm };
-}
-
 export function buildNeighbourhoods(kit) {
   const b = kit.b;
   const R = kit.rand;
@@ -342,8 +289,11 @@ function buildHouse(kit, lot, delivery, numbers, R) {
   const y0 = 0;
   const hw = NB.houseWidth[0] + R() * (NB.houseWidth[1] - NB.houseWidth[0]);
   const hd = NB.houseDepth[0] + R() * (NB.houseDepth[1] - NB.houseDepth[0]);
-  const wallH = NB.wallHeight[0] + R() * (NB.wallHeight[1] - NB.wallHeight[0]);
-  const rise = NB.roofRise[0] + R() * (NB.roofRise[1] - NB.roofRise[0]);
+  // Variants: two storeys or a bungalow; ridge along the street or a gable to the street.
+  const bungalow = !(delivery && delivery.type === 'window') && R() < NB.bungalowChance;
+  const gableFront = R() < NB.gableFrontChance;
+  const wallH = bungalow ? 3.3 + R() * 0.4 : NB.wallHeight[0] + R() * (NB.wallHeight[1] - NB.wallHeight[0]);
+  const rise = bungalow ? 2.0 + R() * 0.6 : NB.roofRise[0] + R() * (NB.roofRise[1] - NB.roofRise[0]);
   const wall = NB.houseColours[Math.floor(R() * NB.houseColours.length)];
   const roof = NB.roofColours[Math.floor(R() * NB.roofColours.length)];
   const doorColour = NB.doorColours[Math.floor(R() * NB.doorColours.length)];
@@ -361,7 +311,8 @@ function buildHouse(kit, lot, delivery, numbers, R) {
   const box = F.B(a0, a1, dF, dB);
   const house = kit.building({ x0: box[0], z0: box[1], x1: box[2], z1: box[3], y0, h: wallH, colour: wall, roofColour: null, parapet: 0, tag: 'house', map: shade(wall, 0.78) });
   const frontFace = house.faces[F.f];
-  gableRoof(kit, F, a0, a1, dF, dB, wallH, rise, wall, roof);
+  const streetAlongX = F.f === 'n' || F.f === 's';
+  kit.gableRoof(box[0], box[1], box[2], box[3], wallH, rise, gableFront ? !streetAlongX : streetAlongX, wall, roof);
   // Chimney.
   const ca = R() < 0.5 ? a0 + 1.2 : a1 - 2.0;
   const cb = F.B(ca, ca + 0.8, dF + (dB - dF) * 0.6, dF + (dB - dF) * 0.6 + 0.8);
@@ -445,7 +396,7 @@ function buildHouse(kit, lot, delivery, numbers, R) {
     const f = house.faces[side];
     const front = side === F.f;
     kit.windowGrid(f, { fromY: lowY, toY: lowY + 1.55, rowGap: 9, colGap: front ? 2.8 : 3.4, w: 1.2, h: 1.5, margin: 1.0 });
-    kit.windowGrid(f, { fromY: upY, toY: upY + 1.45, rowGap: 9, colGap: front ? 2.8 : 3.4, w: 1.2, h: 1.4, margin: 1.0 });
+    if (!bungalow) kit.windowGrid(f, { fromY: upY, toY: upY + 1.45, rowGap: 9, colGap: front ? 2.8 : 3.4, w: 1.2, h: 1.4, margin: 1.0 });
   }
 
   // Back garden: a trampoline (often) and a tree.

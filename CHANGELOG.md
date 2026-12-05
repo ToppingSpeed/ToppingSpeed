@@ -135,6 +135,90 @@ Each build phase from SPEC.md adds an entry here, so a new chat knows what's don
 - **Phase 9:** sounds for the phone buzz, rank stamps, cash register, strike buzzer, combo ticks, combo-lost thunk, fired sting and shift-complete fanfare. SSS confetti and slow motion go on the stamp, whose shake is CSS for now.
 - **Phase 11:** near-miss messages can use `result.toNext` and `result.nextRank` ("SSS was 0.8 s away!").
 
+## Fix: rooftop flow, building variety and wall running
+
+Playtest feedback:
+- Running off a building either got you stuck on the lip or teleported you to the ground.
+- It was far too easy to lose momentum.
+- Downtown needed to be a dense city you can hop across, with lots of different buildings.
+- Add wall running.
+
+### Momentum (`js/player/player.js`, numbers in `CONFIG.PLAYER`)
+
+- **No more teleport off roofs:**
+  - **The bug:** vaulting a parapet aimed the landing at "the ground just past the obstacle". At a roof edge that's the street 15 m down, and the vault dragged you there in 0.15 s.
+  - **The fix:** a vault with a drop behind it (`vault.dropAbove`) now hops you over the top and lets you fly on at full speed, with a little lift (`edgeHop`). It also gives you coyote time, so you can jump straight off.
+- **No more sticking on roof lips:**
+  - **Parapets:** at 0.5 m they were just over the 0.45 m step-up, so anything but a head-on run at speed stopped you dead. Every roof lip is now 0.35-0.38 m (`CITY.parapetMax`), so you run straight over it and off the edge.
+- **Landings keep your speed when you're moving** (6 m/s or more across the ground, `roll.autoMinSpeed`):
+  - **Small drops:** up to 20 m/s down (about a 5 m drop after a jump) you just land and keep running (`roll.movingNeededAbove`).
+  - **Bigger drops:** up to 29 m/s (about 14 m) you roll by yourself and keep 90% of your speed (`autoMaxImpact`, `autoKeepSpeed`). Only a splat (over 30 m/s) stops you now.
+  - **Timed rolls:** tap Slide for a timed roll and you keep 100% (was 80%).
+  - **The Slide ring:** it only flashes when a timed roll would actually save you.
+- **The sprint builds faster:** it starts after 0.5 s and reaches 15 m/s 1.2 s later (was 1.2 s and 2 s). Time in the air with the stick pushed counts too, so you're at full speed after a couple of rooftops.
+
+### Wall run (new)
+
+- **How:** jump along a wall at 6 m/s or more, within 45° of it, and you run along it. It keeps your speed, with 20% gravity, for up to 1.2 s (SPEC.md's numbers). You're pulled in to the wall from up to 1.25 m away.
+- **Jump:** springs you off the wall (7 m/s out, 10 m/s up) keeping all your speed along it, with your double jump and air dash back.
+- **Leaving:**
+  - **Let go:** pull the stick away or tap Slide.
+  - **Dash:** Dash takes you straight off into an air dash.
+  - **The wall ends:** you fly on.
+  - **Something ahead:** the run stops.
+- **One run per wall per airtime.** In an alley you can zig-zag up: wall run, jump to the opposite wall, wall run again.
+- **SPEC.md** lists the wall run as an unlockable. It's on for everyone for now (`CONFIG.PLAYER.wallRun.enabled`, `player.canWallRun`), so Phase 6 can make it a card or upgrade.
+- **Animation** (`js/anim/animator.js`): a `wallRun` mode. It's the run cycle with the whole body tilted 34° away from the wall, so the feet press on it, and the arm on the wall side reaching out. The pizza rides on the right palm. Jumping off snaps into the take-off pose.
+- **Anim Lab:** a new move, "Wall run (wall on the left), jump off".
+- **New events:** `PEVENT.WALL_RUN` (value: +1 for a wall on your left, -1 for your right), `WALL_RUN_JUMP` and `WALL_RUN_END`.
+
+### Downtown: six building styles and rooftop routes (`js/world/districts/downtown.js`)
+
+- **Heights by block:** each block has its own typical height (11-20 m), and its buildings sit within a few metres of it. Neighbours step up by a jump and a mantle instead of towering over each other.
+- **Styles:**
+  - **Tenement:** brick, 4-6 storeys, cornices, belt courses and corner strips. Fire escapes, and columns of balconies up the front (footholds).
+  - **Terrace:** a row of 2-4 narrow units in brick or paint, each 0.8-3.4 m taller or shorter than the last. A staircase of rooftops.
+  - **Stepped:** a low podium with a roof garden and a tower on one corner. A ladder goes from the terrace up the tower.
+  - **Warehouse:** metal or brick, with roller shutters, loading docks and high strip windows. The roof is either a sawtooth (ramps to run up and launch from, with glazed faces) or a shed roof (one big ramp rising towards a street).
+  - **Office:** concrete with ribbon windows and a glass entrance under a canopy. On the roof: a billboard on legs with a catwalk, a roof garden, or a helipad, sometimes with an aerial.
+  - **Corner shop:** low (6-9 m), with a pitched or flat roof and an awning. The easy way up: awning, double jump, roof.
+- **Rooftop routes:**
+  - **Planks:** wooden planks cross alleys between roofs within about a metre of each other's height.
+  - **Catwalks:** steel catwalks with rails cross streets between blocks, sloping when the roofs differ (by up to 3.2 m). About three in five pairs of facing blocks get one.
+  - **Ends kept clear:** no roof props near the ends of planks and catwalks, or where ladders and drainpipes top out.
+- **More roof clutter, all of it parkour-friendly:**
+  - **Low things you step onto:** skylights and roof-garden planters.
+  - **Billboards:** eight made-up ads, all in one atlas (`objects.js` `makeBillboards`), with a catwalk to stand on and a board to wall-run.
+  - **Visual only:** aerials and satellite dishes.
+- **No drainpipes** on ramp roofs (warehouses, pitched shops), or where a podium's tower stands above.
+
+### Neighbourhoods
+
+- **Bungalows:** about one house in five is a single storey.
+- **Gable-fronted houses:** about a third turn their roof so the gable faces the street.
+- **Shared code:** pitched roofs are now one helper in the city kit (`citykit.gableRoof`), used by the houses and Downtown's corner shops.
+
+### Tested (scripted, in a headless browser)
+
+- **Roof edges:** running off 10 roofs gives no teleports. You leave at 9-12 m/s.
+  - **Next roof or a drop:** the landing keeps your speed or speed-rolls.
+  - **The street:** only drops from 16 m or more splat.
+- **Rooftop run:** a straight-line bot covered about 50% more distance on the roofs than before the fixes. It averaged about 10 m/s and used its double jump and air dash. Small drops (2 m) no longer cost speed.
+- **Wall run:** it starts from a jump beside a long wall, runs 1.17 s at 11.7 m/s, and jumps off at 10 m/s up with the double jump back.
+- **Doors:** all 45 still deliver and are all reachable from HQ.
+- **Climbs:** all 146 ladders and drainpipes still climb and pull up.
+- **Unchanged:** bounces, map switching and window lobs from the fire escapes.
+- **Cost:** about the same as before, with 150-240 draw calls and about 175,000-220,000 triangles a frame including shadows.
+
+### Choices that differ from SPEC.md
+
+All of these are tunable in `js/config.js`.
+
+- **Sprint:** delay 0.5 s and ramp 1.2 s (SPEC.md: 1.2 s and 2 s).
+- **Timed roll:** keeps 100% (SPEC.md: 80%).
+- **Landing at speed:** you don't need a roll until 20 m/s, and up to 29 m/s you roll by yourself (SPEC.md: a roll is needed above 16 m/s). Slow or standing landings still follow SPEC.md.
+- **Wall run:** available from the start (SPEC.md: an unlockable move).
+
 ## Phase 3: The city, part 1
 
 **Status:** built. Test it on an iPad against the Phase 3 "Done when" list.
